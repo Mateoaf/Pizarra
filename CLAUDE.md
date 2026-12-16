@@ -7,9 +7,11 @@ App nativa de Windows para dibujar sobre la pantalla compartida en Discord. La e
 Compilador: Zig 0.17.1 en `.venv` (`python -m venv .venv` y `.venv\Scripts\python -m pip install ziglang==0.17.1`).
 
 ```
-.venv\Scripts\python build.py          # compila Pizarra.exe      (a partir de la fase 1)
-.venv\Scripts\python build.py test     # compila y pasa las pruebas
-.venv\Scripts\python build.py run      # compila y ejecuta
+.venv\Scripts\python build.py            # compila build\Pizarra.exe
+.venv\Scripts\python build.py test       # núcleo + integración (Pizarra.exe --prueba, pinta en el centro)
+.venv\Scripts\python build.py test core  # solo el núcleo
+.venv\Scripts\python build.py run        # compila y ejecuta
+powershell -ExecutionPolicy Bypass -File tests\entrada_real.ps1   # ratón y teclado inyectados (espera reposo)
 ```
 
 Compilación a mano:

@@ -43,6 +43,29 @@ Equipo de prueba: portátil, Windows 11 (build 26300), un monitor de 1920×1200 
 - Una ventana *topmost* de otro proceso que se activa tapa el lienzo. En las pruebas de píxeles hay que reordenar las ventanas tras cada clic.
 - No se ha medido fluidez con 500 trazos a 2560×1600: no hay ese monitor y el prototipo repinta todo. Queda para la fase 1, con la textura de trazos terminados.
 
-### Pendiente: prueba en una llamada real de Discord
+### Prueba en Discord
 
-_Sin hacer._
+El 2026-12-17 el usuario dio la fase 0 por buena sin repetir la lista de comprobación en Discord. Lo que solo está validado con Desktop Duplication: que la barra y el radial no salgan en Discord y que el zoom en vivo se vea. Si en uso real se ve la barra, revisar primero esto.
+
+## Fase 1 (2026-12-17)
+
+- **Capas del lienzo:** tres visuales de DirectComposition con `IDCompositionVirtualSurface`: trazos fijos, tinta temporal y trazo en curso. Las superficies virtuales solo reservan memoria en las zonas dibujadas y conservan lo que no se repinta, así que hacen de «textura de trazos terminados» y cada cambio repinta solo su rectángulo.
+- **Desvanecido de la tinta temporal:** animación de opacidad de DirectComposition (`IDCompositionEffectGroup`) sobre la capa temporal. La ejecuta DWM: ningún repintado ni temporizador durante el fundido, solo un temporizador de un disparo para cada cambio de fase. Con «reducir animaciones», desaparece sin fundido.
+- **Entrada:** `EnableMouseInPointer` y `GetPointerInfoHistory`, para recuperar los puntos que Windows agrupa, con ratón y con lápiz. El ritmo de pintado se ajusta al refresco con `DwmFlush` solo mientras se dibuja.
+- **Grosor:** se elige en «píxeles a 720p» (2 a 16, por defecto 4) y se convierte a píxeles físicos del monitor con `min(1280/ancho, 720/alto)`. Así, cualquier grosor mide al menos 2 px tras reducir a 720p. El borde de contraste es de `max(1 px a 720p, 0,3 × grosor)`: oscuro para colores claros y blanco para colores oscuros.
+- **Subrayador:** se pinta opaco dentro de una capa de Direct2D con opacidad 0,4, así un trazo no se oscurece al cruzarse consigo mismo.
+- **Flecha curva:** si el recorrido se aparta de la recta entre los extremos más de `max(12 px, 8 % del largo)`, la flecha sigue el trazo suavizado y la punta toma la dirección final.
+- **Historial:** global para todos los monitores. «Borrar todo» es una acción que se puede deshacer. Al caducar, la tinta temporal sale del documento y del historial.
+- **Ajustes:** `%APPDATA%\Pizarra\ajustes.txt`, con líneas `clave=valor`. Hasta la fase 4, los atajos ocupados se cambian editando ese archivo; la bandeja tiene «Abrir ajustes».
+- **Modo dibujo por monitor:** solo el monitor del cursor pasa a dibujo; los demás siguen en modo ratón. Solo existe lienzo en los monitores con anotaciones o en el que se dibuja; al quedarse vacío en modo ratón se destruye.
+- **Dibujo momentáneo:** `RegisterHotKey` y, mientras la tecla siga pulsada, se consulta `GetAsyncKeyState` cada 30 ms. Si se suelta antes de 0,35 s, alterna; si no, vuelve al ratón al soltar (o al acabar el trazo en curso).
+- **Atajos en modo dibujo (fase 1):** `1`–`4` herramientas, `T` tinta temporal, `Ctrl+Z`/`Ctrl+Y`, `Supr` borrar todo, `Esc` cerrar menú o volver al ratón, rueda para el grosor.
+- **Subrayador:** tres veces el grosor del lápiz, sin borde de contraste.
+- **Elegir herramienta o color en la barra** entra en modo dibujo: es lo que se quiere al pulsarlo.
+- **Ajustes vivos:** la app vigila la carpeta de ajustes con `FindFirstChangeNotification` dentro de `MsgWaitForMultipleObjectsEx` (sin temporizadores) y aplica los cambios al guardar el archivo.
+- **Fallo inesperado:** un filtro de excepciones oculta los lienzos y termina el proceso, para que nada se quede tapando la pantalla.
+- **Pérdida del dispositivo:** se reconstruyen dispositivo, lienzos y barra desde la escena, que vive en memoria aparte de las texturas. La prueba de integración fuerza la reconstrucción y comprueba los píxeles.
+- **`--ver-en-captura`:** opción de desarrollo que no excluye la barra de la captura, para poder fotografiarla. No es para el uso normal.
+- **Presión del lápiz:** aplazada; la fase 1 dibuja con grosor fijo.
+- **Pruebas:** `build.py test` pasa el núcleo y `Pizarra.exe --prueba` (dibuja en una zona gris del centro, sin tocar ratón ni teclado). `tests\entrada_real.ps1` prueba con ratón y teclado inyectados sobre la app real; espera 10 s sin uso y aborta si el lienzo no está bajo el cursor antes de pulsar.
+- **Medidas (Intel, 1920×1200 al 125 %):** exe de 352 KB; 44,5 MB privados al arrancar y 46,1 MB en reposo tras dibujar; 0 ms de CPU en 3 s de reposo; ni pintados ni temporizadores en reposo.

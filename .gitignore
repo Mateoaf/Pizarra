@@ -1,0 +1,8 @@
+.venv/
+*.exe
+*.res
+*.o
+*.obj
+*.pdb
+.zig-cache/
+zig-out/

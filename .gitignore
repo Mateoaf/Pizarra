@@ -6,3 +6,5 @@
 *.pdb
 .zig-cache/
 zig-out/
+spikes/01_lienzo/manual.txt
+spikes/01_lienzo/diag.txt

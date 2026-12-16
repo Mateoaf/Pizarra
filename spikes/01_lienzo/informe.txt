@@ -1,0 +1,107 @@
+Pizarra · fase 0 · pruebas automáticas · 2026-12-17 00:16
+Windows 10.0.26300; monitor (0,0)-(1920,1200) px físicos, DPI 120
+
+[0] Preparación
+  antes de crear nada: notificaciones=ACCEPTS_NOTIFICATIONS, barra de tareas topmost=SÍ, primer plano=otra
+  Lienzo dibujado con: Intel(R) Graphics
+  Captura con: Intel(R) Graphics (la gráfica conectada al monitor), rotación 1
+  Duplicación: 1920x1200, formato 87
+  SetForegroundWindow(Diana) = 1
+  SetWindowDisplayAffinity(barra, EXCLUDEFROMCAPTURE) = 1 (err 0); ahora 0x11
+  SetWindowDisplayAffinity(radial, EXCLUDEFROMCAPTURE) = 1 (err 0); ahora 0x11
+
+[2.A] alternar WS_EX_TRANSPARENT|WS_EX_LAYERED, sin SetLayeredWindowAttributes
+  modo dibujo: trazo visible en la captura = SÍ
+  modo ratón: trazo visible = SÍ; Diana se ve a través del lienzo = SÍ
+  modo ratón: clic → Diana +1, lienzo +0 → PASA al otro proceso
+  modo dibujo: clic → Diana +0, lienzo +1 → lo recibe el lienzo
+  modo dibujo tras el clic: notificaciones=BUSY, barra de tareas topmost=NO, primer plano=lienzo
+  foco: antes=Diana, tras clic en el lienzo=lienzo, al volver a ratón=Diana
+  modo ratón: notificaciones=BUSY, barra de tareas topmost=NO, primer plano=Diana
+  vuelta a modo ratón: clic → Diana +1, lienzo +0 → PASA
+  parpadeo: 20 alternancias, 58 fotogramas capturados, 0 sin el trazo
+  RESULTADO [1]: trazo visible y resto transparente sobre otro programa: SÍ
+  RESULTADO [2.A]: OK
+
+[2.B] alternar WS_EX_TRANSPARENT|WS_EX_LAYERED + SetLayeredWindowAttributes(255, LWA_ALPHA)
+  modo dibujo: trazo visible en la captura = SÍ
+  modo ratón: trazo visible = SÍ; Diana se ve a través del lienzo = SÍ
+  modo ratón: clic → Diana +1, lienzo +0 → PASA al otro proceso
+  modo dibujo: clic → Diana +0, lienzo +1 → lo recibe el lienzo
+  modo dibujo tras el clic: notificaciones=BUSY, barra de tareas topmost=NO, primer plano=lienzo
+  foco: antes=Diana, tras clic en el lienzo=lienzo, al volver a ratón=Diana
+  modo ratón: notificaciones=BUSY, barra de tareas topmost=NO, primer plano=Diana
+  vuelta a modo ratón: clic → Diana +1, lienzo +0 → PASA
+  parpadeo: 20 alternancias, 59 fotogramas capturados, 0 sin el trazo
+  RESULTADO [2.B]: OK
+
+[2.C] WS_EX_LAYERED siempre (+SLWA 255), alternar solo WS_EX_TRANSPARENT
+  modo dibujo: trazo visible en la captura = SÍ
+  modo ratón: trazo visible = SÍ; Diana se ve a través del lienzo = SÍ
+  modo ratón: clic → Diana +1, lienzo +0 → PASA al otro proceso
+  modo dibujo: clic → Diana +0, lienzo +1 → lo recibe el lienzo
+  modo dibujo tras el clic: notificaciones=BUSY, barra de tareas topmost=NO, primer plano=lienzo
+  foco: antes=Diana, tras clic en el lienzo=lienzo, al volver a ratón=Diana
+  modo ratón: notificaciones=BUSY, barra de tareas topmost=NO, primer plano=Diana
+  vuelta a modo ratón: clic → Diana +1, lienzo +0 → PASA
+  parpadeo: 20 alternancias, 58 fotogramas capturados, 0 sin el trazo
+  RESULTADO [2.C]: OK
+
+Variante elegida para el resto: A
+
+[3] Captura con Desktop Duplication: trazo sí, barra y radial no
+  excluidas: trazo visible SÍ; barra 0.0 % magenta (100.0 % Diana debajo); aro del radial 0.0 % verde (centro 100.0 % Diana)
+  CONTROL: se quita la exclusión
+  SetWindowDisplayAffinity(barra, NONE) = 1 (err 0); ahora 0x0
+  SetWindowDisplayAffinity(radial, NONE) = 1 (err 0); ahora 0x0
+  sin exclusión: barra 84.4 % magenta; aro 100.0 % verde; centro del radial 100.0 % Diana (ventana pequeña transparente)
+  SetWindowDisplayAffinity(barra, EXCLUDEFROMCAPTURE) = 1 (err 0); ahora 0x11
+  SetWindowDisplayAffinity(radial, EXCLUDEFROMCAPTURE) = 1 (err 0); ahora 0x11
+  excluidas otra vez: barra 0.0 % magenta; aro 0.0 % verde
+  RESULTADO [3]: OK (el control demuestra que la exclusión es la causa)
+
+[4] Zoom en vivo con MagSetFullscreenTransform
+  MagInitialize = 1 (err 0)
+  MagSetFullscreenTransform(2.0, 150, 100) = 1 (err 0); MagGet → 2.00, 150, 100
+  zoom restaurado a 1.0 = 1
+  píxeles amarillos: antes 18245, con zoom 70564 (×3.87), después 18245; píxeles cambiados con zoom 73.8 %
+  RESULTADO [4]: el zoom SÍ aparece en Desktop Duplication (falta confirmarlo en Discord)
+
+[7] Evitar que Windows trate el lienzo como pantalla completa
+  sin lienzo: notificaciones=ACCEPTS_NOTIFICATIONS, barra de tareas topmost=SÍ, primer plano=Diana
+  -- lienzo del tamaño del monitor
+  ratón: notificaciones=BUSY, barra de tareas topmost=NO, primer plano=Diana
+  dibujo, lienzo activo: notificaciones=BUSY, barra de tareas topmost=NO, primer plano=lienzo
+  ratón otra vez: notificaciones=BUSY, barra de tareas topmost=NO, primer plano=Diana
+  lienzo destruido: notificaciones=ACCEPTS_NOTIFICATIONS, barra de tareas topmost=SÍ, primer plano=Diana
+  -- propiedad NonRudeHWND
+  ratón: notificaciones=ACCEPTS_NOTIFICATIONS, barra de tareas topmost=SÍ, primer plano=Diana
+  dibujo, lienzo activo: notificaciones=ACCEPTS_NOTIFICATIONS, barra de tareas topmost=SÍ, primer plano=lienzo
+  ratón otra vez: notificaciones=ACCEPTS_NOTIFICATIONS, barra de tareas topmost=SÍ, primer plano=Diana
+  lienzo destruido: notificaciones=ACCEPTS_NOTIFICATIONS, barra de tareas topmost=SÍ, primer plano=Diana
+  -- lienzo 1 px más bajo
+  ratón: notificaciones=ACCEPTS_NOTIFICATIONS, barra de tareas topmost=SÍ, primer plano=Diana
+  dibujo, lienzo activo: notificaciones=ACCEPTS_NOTIFICATIONS, barra de tareas topmost=SÍ, primer plano=lienzo
+  ratón otra vez: notificaciones=ACCEPTS_NOTIFICATIONS, barra de tareas topmost=SÍ, primer plano=Diana
+  lienzo destruido: notificaciones=ACCEPTS_NOTIFICATIONS, barra de tareas topmost=SÍ, primer plano=Diana
+
+[5] Consumo (lienzo con trazo, sin captura activa)
+  Lienzo: memoria de vídeo del proceso: local 30.3 MB, no local 0.0 MB
+  reposo, modo ratón (5.0 s): fotogramas 0 (0.0/s), CPU 0 ms (0.00 % de un núcleo, 0.000 % del total con 16 núcleos)
+     memoria privada 68.2 MB, conjunto de trabajo 86.5 MB, GPU (motores de este proceso) suma -1.00 %, máx. -1.00 %
+     GPU en reposo (4 s, motores de este proceso): suma 0.00 %, máx. 0.00 %; fotogramas 0
+  dibujando (3.1 s): fotogramas 175 (56.0/s), CPU 172 ms (5.50 % de un núcleo, 0.344 % del total con 16 núcleos)
+     memoria privada 70.7 MB, conjunto de trabajo 90.1 MB, GPU (motores de este proceso) suma 3.44 %, máx. 3.44 %
+     puntos recibidos en el trazo: 175
+
+[6] Memoria según la gráfica del lienzo (un proceso nuevo por gráfica)
+  Gráfica 0: Intel(R) Graphics
+  Lienzo dibujado con: Intel(R) Graphics
+    memoria privada 41.9 MB (antes de crear D3D 2.3 MB), conjunto de trabajo 55.9 MB
+      lienzo: memoria de vídeo del proceso: local 28.9 MB, no local 0.0 MB
+  Gráfica 1: NVIDIA GeForce RTX 5060 Laptop GPU
+  Lienzo dibujado con: NVIDIA GeForce RTX 5060 Laptop GPU
+    memoria privada 127.2 MB (antes de crear D3D 2.3 MB), conjunto de trabajo 97.7 MB
+      lienzo: memoria de vídeo del proceso: local 16.5 MB, no local 10.7 MB
+
+Fin.

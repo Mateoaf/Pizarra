@@ -183,3 +183,28 @@ El 2026-12-17 el usuario dio la fase 0 por buena sin repetir la lista de comprob
   - Tras rehacer los gráficos no hay fugas.
   - Al cerrar la ventana reflejada se cierra el espejo, sin temporizadores ni lienzo.
   - `PrintWindow(PW_RENDERFULLCONTENT)` del espejo también ve la ventana y las anotaciones.
+
+**Paso 1 confirmado por el usuario en una llamada real de Discord:** la ventana espejo se ve bien con las miniaturas de DWM. No hace falta `PrintWindow`.
+
+## Fase 4, paso 2: resaltar clics y cursor (2026-12-17)
+
+- **«Más» → «Enseñar: Clics / Cursor».** Ajustes `resaltar_clics` y `halo_cursor`. Los dos vienen apagados.
+- **Clics:** en cada clic en modo ratón sale un aro que crece y se apaga en medio segundo.
+  - Ámbar el izquierdo (y el central), azul el derecho. Lleva un borde oscuro para verse sobre fondos claros.
+  - Lo anima DWM (escala y opacidad), sin temporizadores ni pintados.
+  - Hay seis visuales que se reutilizan por turnos. Al acabar la animación quedan transparentes, sin coste.
+- **Cursor:** un halo amarillo suave alrededor del cursor en modo ratón.
+  - Se pinta una vez y solo se mueve. Los movimientos se agrupan como los del foco.
+- **Cuándo no salen:**
+  - En modo dibujo no hay aros ni halo, porque los clics dibujan y el cursor ya enseña el grosor.
+  - No hay aro sobre las ventanas que no ven los demás (barra, ajustes...: las de `WDA_EXCLUDEFROMCAPTURE`).
+  - En la ventana espejo salen igual que en la pantalla, porque son parte del lienzo.
+- **Entrada:** la misma entrada en bruto del ratón que el foco y el láser, registrada solo mientras una de estas opciones está puesta. De cada mensaje solo se leen los botones.
+- **Mientras están puestos** se mantiene el lienzo del monitor del último aro y el del halo, aunque no tengan anotaciones.
+- **Pruebas:** con clics de verdad (`SendInput`):
+  - el aro ámbar y el azul salen donde se hace clic;
+  - se apagan solos sin temporizadores ni pintados;
+  - en modo dibujo no salen;
+  - el halo sigue al cursor, se va en modo dibujo y vuelve al salir;
+  - al apagarlo todo no quedan lienzo ni entrada en bruto.
+- **Arreglo en las pruebas:** con Discord abierto, Windows pintaba el cursor por software y salía en las capturas, justo en los píxeles medidos bajo el cursor (foco, láser, pizarra). En la prueba, el lienzo y las ventanas de prueba usan ahora un cursor transparente.

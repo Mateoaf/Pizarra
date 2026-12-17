@@ -97,6 +97,7 @@ HWND MakeBackground(RECT r) {
     wc.hInstance = GetModuleHandleW(nullptr);
     wc.hbrBackground = CreateSolidBrush(RGB(0xC8, 0xC8, 0xC8));
     wc.lpszClassName = L"PizarraPruebaFondo";
+    wc.hCursor = TestCursor();
     RegisterClassW(&wc);
     HWND h = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, wc.lpszClassName, L"", WS_POPUP, r.left,
                              r.top, r.right - r.left, r.bottom - r.top, nullptr, nullptr, wc.hInstance, nullptr);
@@ -162,6 +163,7 @@ HWND MakeSecret(RECT r) {
     wc.lpfnWndProc = SecretProc;
     wc.hInstance = GetModuleHandleW(nullptr);
     wc.lpszClassName = L"PizarraPruebaSecreto";
+    wc.hCursor = TestCursor();
     RegisterClassW(&wc);
     HWND h = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, wc.lpszClassName, L"", WS_POPUP, r.left,
                              r.top, r.right - r.left, r.bottom - r.top, nullptr, nullptr, wc.hInstance, nullptr);
@@ -203,6 +205,7 @@ HWND MakeSource(RECT r) {
     wc.lpfnWndProc = SourceProc;
     wc.hInstance = GetModuleHandleW(nullptr);
     wc.lpszClassName = L"PizarraPruebaOrigen";
+    wc.hCursor = TestCursor();
     RegisterClassW(&wc);
     HWND h = CreateWindowExW(WS_EX_TOPMOST | WS_EX_NOACTIVATE, wc.lpszClassName, L"", WS_POPUP, r.left, r.top, r.right - r.left,
                              r.bottom - r.top, nullptr, nullptr, wc.hInstance, nullptr);
@@ -1687,6 +1690,97 @@ int RunSelfTest(const std::wstring& reportPath) {
         DestroyWindow(gray);
         Pump(300);
         Check(g_app.CanvasCount() == 0, "Sin espejo ni anotaciones no queda lienzo", "%d", g_app.CanvasCount());
+    }
+
+    // 27. Resaltar clics y cursor: aros que se apagan solos (DWM) y un halo que sigue al ratón en modo ratón.
+    {
+        HWND gray = MakeBackground(mr);
+        const float k = mh / 720.f;
+        auto click = [&](POINT p, bool right) {
+            MoveMouse(p);
+            Pump(30);
+            INPUT in[2] = {};
+            in[0].type = in[1].type = INPUT_MOUSE;
+            in[0].mi.dwFlags = right ? MOUSEEVENTF_RIGHTDOWN : MOUSEEVENTF_LEFTDOWN;
+            in[1].mi.dwFlags = right ? MOUSEEVENTF_RIGHTUP : MOUSEEVENTF_LEFTUP;
+            SendInput(2, in, sizeof in[0]);
+        };
+        auto around = [&](POINT p, float r) {  // rectángulo del monitor alrededor de un punto de la pantalla
+            return Box{p.x - mr.left - r, p.y - mr.top - r, p.x - mr.left + r, p.y - mr.top + r};
+        };
+        g_app.SetClickRings(true);
+        Check(g_app.ClickRings() && g_app.RawInputActive() && !g_app.Drawing(), "Resaltar clics: escucha solo el ratón");
+        POINT a = {mr.left + (LONG)(cx - 200), mr.top + (LONG)cy}, b = {mr.left + (LONG)(cx + 200), mr.top + (LONG)cy};
+        click(a, false);
+        Pump(20);
+        cap.Grab(90, PumpNow);
+        int amber = countNear(around(a, 32 * k), 0xFFFFB300, 50);
+        click(b, true);
+        Pump(20);
+        cap.Grab(90, PumpNow);
+        int blue = countNear(around(b, 32 * k), 0xFF2F9BFF, 50), blueAtLeft = countNear(around(a, 32 * k), 0xFF2F9BFF, 50);
+        Check(amber > 20, "Clic izquierdo: aro ámbar donde se hace clic", "%d píxeles", amber);
+        Check(blue > 20 && blueAtLeft == 0, "Clic derecho: aro azul", "%d píxeles", blue);
+        Pump(700);
+        Counters rc = g_counters;
+        Pump(400);
+        grab();
+        RECT ra = {(LONG)(a.x - mr.left - 40 * k), (LONG)(a.y - mr.top - 40 * k), (LONG)(a.x - mr.left + 40 * k), (LONG)(a.y - mr.top + 40 * k)};
+        RECT rb = {(LONG)(b.x - mr.left - 40 * k), (LONG)(b.y - mr.top - 40 * k), (LONG)(b.x - mr.left + 40 * k), (LONG)(b.y - mr.top + 40 * k)};
+        Check(notGray(ra) < 1 && notGray(rb) < 1 && ActiveTimers() == 0 && g_counters.commits == rc.commits &&
+                  g_counters.draws == rc.draws,
+              "Los aros se apagan solos, sin temporizadores ni pintados", "%.1f %% y %.1f %%, %d temporizadores, %ld commits",
+              notGray(ra), notGray(rb), ActiveTimers(), g_counters.commits - rc.commits);
+        // En modo dibujo el clic dibuja: no hay aro.
+        g_app.ToggleDraw();
+        Pump(100);
+        Counters dc0 = g_counters;  // sin clic de verdad (dibujaría): se llama como lo haría la entrada en bruto
+        g_app.ClickRingForTest(false);
+        Check(g_app.Drawing() && g_counters.commits == dc0.commits, "En modo dibujo no hay aros");
+        g_app.ToggleDraw();
+        Pump(100);
+        g_app.SetClickRings(false);
+        Pump(100);
+        Check(!g_app.RawInputActive() && g_app.CanvasCount() == 0, "Al apagarlo no queda lienzo ni entrada en bruto", "%d",
+              g_app.CanvasCount());
+        // Halo: sigue al cursor, no está en modo dibujo y se va al apagarlo.
+        auto haloAt = [&](POINT p) {  // a la izquierda del cursor (la flecha va hacia abajo a la derecha)
+            uint32_t c = px((float)(p.x - mr.left) - 18 * k, (float)(p.y - mr.top));
+            return R(c) > G(c) + 4 && G(c) > B(c) + 20;
+        };
+        MoveMouse(a);
+        Pump(50);
+        g_app.SetHalo(true);
+        Pump(100);
+        grab();
+        bool atA = haloAt(a);
+        for (int i = 1; i <= 10; ++i) {
+            MoveMouse({a.x + i * 40, a.y});
+            Pump(15);
+        }
+        Pump(100);
+        grab();
+        Check(atA && haloAt(b) && !haloAt(a) && g_app.RawInputActive(), "El halo sigue al cursor");
+        Counters hc = g_counters;
+        Pump(400);
+        Check(g_counters.commits == hc.commits && g_counters.draws == hc.draws && ActiveTimers() == 0,
+              "Con el ratón quieto, el halo no pinta ni deja temporizadores");
+        g_app.ToggleDraw();
+        Pump(150);
+        grab();
+        bool noHaloDrawing = !haloAt(b);
+        g_app.ToggleDraw();
+        Pump(150);
+        grab();
+        Check(noHaloDrawing && haloAt(b), "En modo dibujo el halo se va y vuelve al salir");
+        g_app.SetHalo(false);
+        Pump(150);
+        grab();
+        Check(!haloAt(b) && !g_app.RawInputActive() && g_app.CanvasCount() == 0,
+              "Al apagar el halo no queda lienzo ni entrada en bruto", "%d", g_app.CanvasCount());
+        MoveMouse(cursor0);
+        DestroyWindow(gray);
+        Pump(200);
     }
 
     // 10. Reposo: nada se pinta, ningún temporizador, CPU casi nula.

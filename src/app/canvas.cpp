@@ -56,7 +56,10 @@ bool Canvas::Create(int surface, RECT rc, bool annotationsHidden) {
     if (!live_.Create(root_.get(), w, h, false)) return false;
     HR(dev->CreateVisual(focusRoot_.put()));
     HR(root_->AddVisual(focusRoot_.get(), FALSE, nullptr));
-    if (!laser_.Create(root_.get(), w, h, false) || !clock_.Create(root_.get(), w, h, true)) return false;
+    if (!laser_.Create(root_.get(), w, h, false)) return false;
+    HR(dev->CreateVisual(pointerRoot_.put()));  // aros de los clics y halo (vacío hasta que hacen falta)
+    HR(root_->AddVisual(pointerRoot_.get(), FALSE, nullptr));
+    if (!clock_.Create(root_.get(), w, h, true)) return false;
     SetAnnotationsHidden(annotationsHidden);
     ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
     Raise();
@@ -73,6 +76,17 @@ void Canvas::Destroy() {
     clock_.Release();
     spaceRoot_.reset();
     for (auto& r : focusRect_) r.reset();
+    for (int i = 0; i < kRings; ++i) {
+        ring_[i].reset();
+        ringEffect_[i].reset();
+        ringScale_[i].reset();
+    }
+    ringSurf_[0].reset();
+    ringSurf_[1].reset();
+    halo_.reset();
+    haloSurf_.reset();
+    pointerRoot_.reset();
+    haloOn_ = false;
     focusHole_.reset();
     focusHoleSurf_.reset();
     focusDot_.reset();
@@ -267,6 +281,9 @@ void Canvas::DropBackdrop() {
     spaceFactory_.reset();  // con ella se va la memoria de la imagen y de lo dibujado en el espacio
     UpdateAnnotOpacity();
 }
+
+// Resaltar clics: ámbar el izquierdo, azul el derecho; halo amarillo.
+const uint32_t kRingLeft = 0xFFFFB300, kRingRight = 0xFF2F9BFF, kHaloColor = 0xFFFFE14D;
 
 static bool FillDot(IDCompositionSurface* s, uint32_t argb) {
     ID2D1DeviceContext* dc = nullptr;
@@ -530,6 +547,123 @@ void Canvas::HideFocus() {
         if (r) r->SetTransform(D2D1::Matrix3x2F::Scale(0, 0));
     if (focusHole_) focusHole_->SetContent(nullptr);
     focusHoleSurf_.reset();
+}
+
+// ---------------------------------------------------------------- resaltar clics y cursor
+
+namespace {
+// Superficie de size x size pintada una vez con `paint` (coordenadas 0..size).
+bool PaintedSurface(int size, const PaintFn& paint, Com<IDCompositionSurface>* out) {
+    out->reset();
+    HR(g_gfx.dcomp->CreateSurface(size, size, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_ALPHA_MODE_PREMULTIPLIED, out->put()));
+    ID2D1DeviceContext* dc = nullptr;
+    POINT off{};
+    if (!CheckDevice((*out)->BeginDraw(nullptr, __uuidof(ID2D1DeviceContext), (void**)&dc, &off), "Aro BeginDraw")) return false;
+    dc->SetDpi(96, 96);
+    dc->SetTransform(D2D1::Matrix3x2F::Translation((float)off.x, (float)off.y));
+    dc->Clear(D2D1::ColorF(0, 0, 0, 0));
+    paint(dc);
+    dc->Release();
+    return CheckDevice((*out)->EndDraw(), "Aro EndDraw");
+}
+
+D2D1_COLOR_F Argb(uint32_t c, float a) {
+    return D2D1::ColorF(((c >> 16) & 255) / 255.f, ((c >> 8) & 255) / 255.f, (c & 255) / 255.f, a);
+}
+}  // namespace
+
+bool Canvas::CreatePointerVisuals() {
+    if (ringSurf_[0]) return true;
+    // Tamaños de referencia a 720p: aro de 26 px de radio con trazo de 3,5; halo de 30 px de radio.
+    float k = Height() / 720.f;
+    ringSize_ = (int)std::ceil(2 * 30 * k);
+    haloSize_ = (int)std::ceil(2 * 30 * k);
+    for (int i = 0; i < 2; ++i) {
+        uint32_t color = i ? kRingRight : kRingLeft;
+        float n = (float)ringSize_;
+        if (!PaintedSurface(ringSize_,
+                            [&](ID2D1DeviceContext* dc) {
+                                Com<ID2D1SolidColorBrush> dark, b;
+                                dc->CreateSolidColorBrush(D2D1::ColorF(0, 0, 0, 0.45f), dark.put());
+                                dc->CreateSolidColorBrush(Argb(color, 1), b.put());
+                                D2D1_ELLIPSE e = D2D1::Ellipse({n / 2, n / 2}, 26 * k, 26 * k);
+                                dc->DrawEllipse(e, dark.get(), 6.5f * k);  // borde oscuro: se ve sobre fondo claro
+                                dc->DrawEllipse(e, b.get(), 3.5f * k);
+                            },
+                            &ringSurf_[i]))
+            return false;
+    }
+    float hn = (float)haloSize_;
+    if (!PaintedSurface(haloSize_,
+                        [&](ID2D1DeviceContext* dc) {
+                            D2D1_GRADIENT_STOP stops[3] = {{0, Argb(kHaloColor, 0.42f)},
+                                                           {0.7f, Argb(kHaloColor, 0.32f)},
+                                                           {1, Argb(kHaloColor, 0)}};
+                            Com<ID2D1GradientStopCollection> sc;
+                            Com<ID2D1RadialGradientBrush> b;
+                            dc->CreateGradientStopCollection(stops, 3, sc.put());
+                            dc->CreateRadialGradientBrush(D2D1::RadialGradientBrushProperties({hn / 2, hn / 2}, {0, 0}, hn / 2,
+                                                                                              hn / 2),
+                                                          sc.get(), b.put());
+                            dc->FillEllipse(D2D1::Ellipse({hn / 2, hn / 2}, hn / 2, hn / 2), b.get());
+                        },
+                        &haloSurf_))
+        return false;
+    IDCompositionDesktopDevice* dev = g_gfx.dcomp.get();
+    HR(dev->CreateVisual(halo_.put()));  // debajo de los aros
+    HR(pointerRoot_->AddVisual(halo_.get(), FALSE, nullptr));
+    for (int i = 0; i < kRings; ++i) {
+        HR(dev->CreateVisual(ring_[i].put()));
+        HR(dev->CreateEffectGroup(ringEffect_[i].put()));
+        HR(dev->CreateScaleTransform(ringScale_[i].put()));
+        HR(ringScale_[i]->SetCenterX(ringSize_ / 2.f));
+        HR(ringScale_[i]->SetCenterY(ringSize_ / 2.f));
+        HR(ring_[i]->SetEffect(ringEffect_[i].get()));
+        HR(ring_[i]->SetTransform(ringScale_[i].get()));
+        HR(ringEffect_[i]->SetOpacity(0.f));
+        HR(pointerRoot_->AddVisual(ring_[i].get(), FALSE, nullptr));
+    }
+    return true;
+}
+
+bool Canvas::Ring(core::Pt c, bool right) {
+    if (!CreatePointerVisuals()) return false;
+    int i = nextRing_;
+    nextRing_ = (nextRing_ + 1) % kRings;
+    IDCompositionVisual2* v = ring_[i].get();
+    HR(v->SetContent(ringSurf_[right ? 1 : 0].get()));
+    HR(v->SetOffsetX(std::round(c.x - ringSize_ / 2.f)));
+    HR(v->SetOffsetY(std::round(c.y - ringSize_ / 2.f)));
+    // Crece de 0,35 a 1 frenando (2u - u²) y se apaga: lo anima DWM. Al acabar queda transparente.
+    constexpr double T = 0.5;
+    constexpr float s0 = 0.35f;
+    Com<IDCompositionAnimation> grow, fade;
+    HR(g_gfx.dcomp->CreateAnimation(grow.put()));
+    HR(g_gfx.dcomp->CreateAnimation(fade.put()));
+    HR(grow->AddCubic(0, s0, (float)(2 * (1 - s0) / T), (float)(-(1 - s0) / (T * T)), 0));
+    HR(grow->End(T, 1.f));
+    HR(fade->AddCubic(0, 1.f, 0, 0, 0));
+    HR(fade->AddCubic(T * 0.4, 1.f, (float)(-1 / (T * 0.6)), 0, 0));
+    HR(fade->End(T, 0.f));
+    HR(ringScale_[i]->SetScaleX(grow.get()));
+    HR(ringScale_[i]->SetScaleY(grow.get()));
+    HR(ringEffect_[i]->SetOpacity(fade.get()));
+    return true;
+}
+
+bool Canvas::ShowHalo(core::Pt c) {
+    if (!CreatePointerVisuals()) return false;
+    if (!haloOn_) HR(halo_->SetContent(haloSurf_.get()));
+    haloOn_ = true;
+    HR(halo_->SetOffsetX(std::round(c.x - haloSize_ / 2.f)));
+    HR(halo_->SetOffsetY(std::round(c.y - haloSize_ / 2.f)));
+    return true;
+}
+
+void Canvas::HideHalo() {
+    if (!haloOn_) return;
+    haloOn_ = false;
+    if (halo_) halo_->SetContent(nullptr);
 }
 
 // ---------------------------------------------------------------- entrada

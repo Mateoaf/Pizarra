@@ -103,6 +103,8 @@ int App::Run(const Options& opt) {
         RegisterHotkeys(true);
         FirstUse();
     }
+    UpdateRawInput();  // resaltar clics y halo, si están puestos
+    FollowHalo();
     int code = selftest_ ? RunSelfTest(opt.report) : Loop();
 
     notes_.reset();  // guarda las notas
@@ -281,6 +283,8 @@ void App::LoadSettings() {
     focusSizeRef_ = std::clamp(settings_.GetInt("foco_tamano", 240), 80, 600);
     textMono_ = settings_.GetBool("texto_monoespaciado", false);
     textBackground_ = settings_.GetBool("texto_fondo", false);
+    clicksOn_ = settings_.GetBool("resaltar_clics", false);
+    haloOn_ = settings_.GetBool("halo_cursor", false);
     std::string style = settings_.Get("pizarra_fondo", "oscura");
     boardStyle_ = BoardStyle::Dark;
     for (int i = 0; i < 3; ++i)
@@ -312,6 +316,8 @@ void App::SaveSettings() {
     settings_.SetInt("foco_tamano", focusSizeRef_);
     settings_.SetBool("texto_monoespaciado", textMono_);
     settings_.SetBool("texto_fondo", textBackground_);
+    settings_.SetBool("resaltar_clics", clicksOn_);
+    settings_.SetBool("halo_cursor", haloOn_);
     settings_.Set("pizarra_fondo", kBoardStyle[(int)boardStyle_]);
     settings_.SetBool("pizarra_cuadricula", boardGrid_);
     if (!settings_.Has("cuenta_atras_minutos")) settings_.SetInt("cuenta_atras_minutos", countdownCustom_);
@@ -339,6 +345,8 @@ void App::ReloadSettingsIfChanged() {
 
 void App::ApplySettings(bool warnHotkeys) {
     RegisterHotkeys(warnHotkeys);
+    UpdateRawInput();
+    FollowHalo();
     UpdateCursor();
     if (bar_) {
         bar_->SetCollapsed(barCollapsed_);
@@ -560,7 +568,8 @@ void App::ReleaseIdleCanvases() {
         if (m.canvas && m.surface != drawSurface_ && !scene_.HasStrokes(m.surface) && m.surface != spaceSurface_ &&
             m.surface != dropSurface_ && m.surface != clockSurface_ &&
             !(focusOn_ && m.surface == focusSurface_) && m.canvas.get() != laserCanvas_ &&
-            !(editing_ && m.canvas.get() == textCanvas_) && !(mirror_ && m.surface == mirror_->Surface())) {
+            !(editing_ && m.canvas.get() == textCanvas_) && !(mirror_ && m.surface == mirror_->Surface()) &&
+            !(clicksOn_ && m.surface == ringSurface_) && !(haloOn_ && m.surface == haloSurface_)) {
             m.canvas->Destroy();
             m.canvas.reset();
         }
@@ -620,6 +629,7 @@ void App::EnterDraw(HMONITOR h) {
     // El lienzo toma el teclado (Esc, Ctrl+Z, 1-4...). Al salir, el foco vuelve a la ventana anterior.
     SetForegroundWindow(c->Hwnd());
     UpdateCursor();
+    FollowHalo();  // en modo dibujo no hay halo
     g_gfx.Commit();
     if (bar_) bar_->Refresh();
     Log("Modo dibujo en el monitor %d", m->surface);
@@ -648,6 +658,7 @@ void App::LeaveDraw() {
     if (m && m->canvas) m->canvas->SetDrawMode(false);
     if (prevForeground_ && IsWindow(prevForeground_)) SetForegroundWindow(prevForeground_);
     prevForeground_ = nullptr;
+    FollowHalo();
     ReleaseIdleCanvases();
     g_gfx.Commit();
     if (bar_) bar_->Refresh();
@@ -817,7 +828,11 @@ LRESULT App::HandleMessage(UINT m, WPARAM w, LPARAM l) {
             PostMessageW(hwnd_, WM_APP_FOCUS, 0, 0);
         }
         if (pointerOn_) FollowPointer();
+        OnRawInput((HRAWINPUT)l);
         break;
+    case WM_APP_HALO:
+        FollowHalo();
+        return 0;
     case WM_APP_TRAY:
         switch (LOWORD(l)) {
         case WM_CONTEXTMENU:

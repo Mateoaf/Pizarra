@@ -1035,6 +1035,76 @@ void App::SetRawInput(bool on) {
     else Log("RegisterRawInputDevices falló: %lu", GetLastError());
 }
 
+// ---------------------------------------------------------------- resaltar clics y cursor
+
+void App::SetClickRings(bool on) {
+    clicksOn_ = on;
+    UpdateRawInput();
+    if (!on) {
+        ringSurface_ = -1;
+        ReleaseIdleCanvases();
+        g_gfx.Commit();
+    }
+    SaveSettings();
+    if (bar_) bar_->Refresh();
+}
+
+void App::SetHalo(bool on) {
+    haloOn_ = on;
+    UpdateRawInput();
+    FollowHalo();
+    SaveSettings();
+    if (bar_) bar_->Refresh();
+}
+
+void App::OnRawInput(HRAWINPUT h) {
+    RAWINPUT ri;
+    UINT size = sizeof ri;
+    if (GetRawInputData(h, RID_INPUT, &ri, &size, sizeof(RAWINPUTHEADER)) == (UINT)-1) return;
+    if (ri.header.dwType != RIM_TYPEMOUSE) return;
+    USHORT b = ri.data.mouse.usButtonFlags;
+    if (clicksOn_ && (b & (RI_MOUSE_LEFT_BUTTON_DOWN | RI_MOUSE_RIGHT_BUTTON_DOWN | RI_MOUSE_MIDDLE_BUTTON_DOWN)))
+        ClickRing((b & RI_MOUSE_RIGHT_BUTTON_DOWN) != 0);
+    if (haloOn_ && !haloPending_) {  // un movimiento por mensaje: se agrupan como los del foco
+        haloPending_ = true;
+        PostMessageW(hwnd_, WM_APP_HALO, 0, 0);
+    }
+}
+
+void App::ClickRing(bool right) {
+    // Solo en modo ratón: en modo dibujo los clics dibujan. Tampoco en lo que no ven los demás (barra, ajustes...).
+    if (!clicksOn_ || Drawing()) return;
+    POINT p;
+    GetCursorPos(&p);
+    DWORD affinity = WDA_NONE;
+    if (HWND w = WindowFromPoint(p); w && GetWindowDisplayAffinity(GetAncestor(w, GA_ROOT), &affinity) && affinity != WDA_NONE)
+        return;
+    Monitor* m = MonitorAt(p);
+    Canvas* c = m ? EnsureCanvas(*m) : nullptr;
+    if (!c) return;
+    int old = ringSurface_;
+    ringSurface_ = m->surface;
+    c->Ring(c->ToLocal(p), right);
+    if (old != ringSurface_) ReleaseIdleCanvases();
+    g_gfx.Commit();
+}
+
+void App::FollowHalo() {
+    haloPending_ = false;
+    POINT p;
+    GetCursorPos(&p);
+    Monitor* m = haloOn_ && !Drawing() ? MonitorAt(p) : nullptr;
+    int surface = m ? m->surface : -1;
+    if (haloSurface_ != surface) {
+        if (Canvas* old = CanvasFor(haloSurface_)) old->HideHalo();
+        haloSurface_ = surface;
+        ReleaseIdleCanvases();
+    }
+    if (Canvas* c = m ? EnsureCanvas(*m) : nullptr) c->ShowHalo(c->ToLocal(p));
+    else haloSurface_ = -1;
+    g_gfx.Commit();
+}
+
 void App::SetFocus(bool on) {
     if (on == focusOn_) return;
     focusOn_ = on;
@@ -1329,6 +1399,9 @@ void App::ClipboardMessage(UINT m) {
 // ---------------------------------------------------------------- cursor y teclado
 
 HCURSOR App::Cursor() {
+    // En la prueba, un cursor invisible: si Windows lo pinta por software (por ejemplo, mientras se comparte la
+    // pantalla), saldría en las capturas justo donde se miden los píxeles.
+    if (selftest_) return TestCursor();
     if (cropArmed_ || mirrorPick_) return LoadCursorW(nullptr, IDC_CROSS);
     switch (tool_) {
     case core::Tool::Text:

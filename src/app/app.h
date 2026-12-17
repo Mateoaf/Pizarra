@@ -50,6 +50,12 @@ public:
     bool Temporal() const { return temporal_; }
     bool Rounded() const { return rounded_; }
     bool FocusOn() const { return focusOn_; }
+    bool ClickRings() const { return clicksOn_; }
+    bool Halo() const { return haloOn_; }
+    void SetClickRings(bool on);
+    void SetHalo(bool on);
+    int HaloSurface() const { return haloSurface_; }
+    void ClickRingForTest(bool right) { ClickRing(right); }
     bool PointerOn() const { return pointerOn_; }  // láser en modo ratón (Ctrl+Alt+L)
     bool FocusRect() const { return focusRect_; }
     bool TextMono() const { return textMono_; }
@@ -238,7 +244,10 @@ private:
     void FollowFocus();
     void UpdateFocusShape();
     void SetRawInput(bool on);
-    void UpdateRawInput() { SetRawInput(focusOn_ || pointerOn_); }
+    void UpdateRawInput() { SetRawInput(focusOn_ || pointerOn_ || clicksOn_ || haloOn_); }
+    void OnRawInput(HRAWINPUT h);
+    void ClickRing(bool right);
+    void FollowHalo();
     void AddLaserPoint(Canvas* c, core::Pt p);
     void FollowPointer();
     void OnSmartTimer();
@@ -368,6 +377,9 @@ private:
     double laserAt_ = 0, focusAt_ = 0;  // último pintado
     // Foco.
     bool focusOn_ = false, focusRect_ = false, focusPending_ = false, rawInput_ = false;
+    // Resaltar clics (aros) y cursor (halo), para los que miran. Monitor del último aro y del halo (-1: ninguno).
+    bool clicksOn_ = false, haloOn_ = false, haloPending_ = false;
+    int ringSurface_ = -1, haloSurface_ = -1;
     int focusSizeRef_ = 240;      // diámetro a 720p
     int focusSurface_ = -1;
     // Menú radial.
@@ -393,6 +405,7 @@ constexpr UINT WM_APP_SHOWBAR = WM_APP + 3;  // otra instancia pide mostrarse
 constexpr UINT WM_APP_WARN = WM_APP + 4;
 constexpr UINT WM_APP_LASER = WM_APP + 5;
 constexpr UINT WM_APP_FOCUS = WM_APP + 6;
+constexpr UINT WM_APP_HALO = WM_APP + 20;
 constexpr UINT WM_APP_VIEW = WM_APP + 7;
 constexpr UINT WM_APP_CLOSED = WM_APP + 8;  // wParam 1: notas, 2: vista del espectador, 3: espejo
 

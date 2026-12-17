@@ -18,6 +18,7 @@ enum class Cmd {
     MenuZoom, MenuFreeze, MenuBoard, MenuBoardDark, MenuBoardLight, MenuBoardTranslucent, MenuBoardGrid,
     MenuClock1, MenuClock3, MenuClock5, MenuClock10, MenuClockCustom, MenuClockStop,
     MenuNotes, MenuViewer, MenuMirror, MenuSave, MenuOpen, MenuPng,
+    MenuClicks, MenuHalo,
 };
 
 // Icono de una herramienta (también lo usa el menú radial). Rectángulo en DIP.

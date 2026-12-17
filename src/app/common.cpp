@@ -110,6 +110,16 @@ void StopTimer(HWND h, UINT_PTR id) {
 
 int ActiveTimers() { return (int)g_timers.size(); }
 
+HCURSOR TestCursor() {
+    static HCURSOR c = [] {
+        BYTE andMask[32 * 4], xorMask[32 * 4];
+        memset(andMask, 0xFF, sizeof andMask);  // todo transparente
+        memset(xorMask, 0, sizeof xorMask);
+        return CreateCursor(GetModuleHandleW(nullptr), 0, 0, 32, 32, andMask, xorMask);
+    }();
+    return c;
+}
+
 void ForgetTimers(HWND h) {
     for (auto it = g_timers.begin(); it != g_timers.end();)
         it = it->first == h ? g_timers.erase(it) : std::next(it);

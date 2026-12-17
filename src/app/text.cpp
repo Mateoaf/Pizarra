@@ -127,6 +127,13 @@ static constexpr Entry kText[] = {
      L"In Discord, share the window \"Pizarra · mirror\". The program's sound may not be transmitted."},
     {S::MirrorMinimized, L"La ventana reflejada está minimizada", L"The mirrored window is minimized"},
     {S::MirrorSourceGone, L"Se ha cerrado la ventana reflejada", L"The mirrored window was closed"},
+    {S::MenuShow, L"Enseñar", L"Show"},
+    {S::MenuClicks, L"Clics", L"Clicks"},
+    {S::MenuHalo, L"Cursor", L"Cursor"},
+    {S::HintClicks, L"Un aro en cada clic en modo ratón: ámbar el izquierdo, azul el derecho",
+     L"A ring on every click in mouse mode: amber for left, blue for right"},
+    {S::HintHalo, L"Un halo amarillo alrededor del cursor en modo ratón, para que se vea dónde está",
+     L"A yellow halo around the cursor in mouse mode, so viewers can see where it is"},
 };
 
 // Cada texto en la posición de su identificador: un error de orden no compila.

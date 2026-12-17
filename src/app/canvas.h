@@ -61,6 +61,14 @@ public:
     // Coloca la imagen según la vista; con `from` y seconds > 0, la anima desde esa vista.
     void SetImageView(const core::ZoomView& v, const core::ZoomView* from, double seconds);
 
+    // Resaltar clics: un aro que crece y se apaga (lo anima DWM: sin temporizadores ni pintados). Coordenadas
+    // locales; right: color del botón derecho.
+    bool Ring(core::Pt center, bool right);
+    // Halo amarillo alrededor del cursor: se pinta una vez y solo se mueve.
+    bool ShowHalo(core::Pt center);
+    void HideHalo();
+    bool HaloVisible() const { return haloOn_; }
+
     // Cuenta atrás: capa propia encima de todo.
     void DrawClock(core::Box dirty, const PaintFn& paint);
     void ClearClock();
@@ -78,6 +86,7 @@ private:
     static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l);
     LRESULT OnPointer(UINT m, WPARAM w);
     bool CreateFocusVisuals();
+    bool CreatePointerVisuals();
 
     struct LayerSet {
         Layer fixed, temporal, censor;
@@ -119,6 +128,14 @@ private:
     Com<IDCompositionSurface> focusDot_, focusHoleSurf_;
     bool focusOn_ = false, focusRectShape_ = false;
     int holeW_ = 0, holeH_ = 0;
+    // Resaltar clics y cursor: aros reutilizados por turnos (al acabar quedan transparentes) y el halo.
+    static constexpr int kRings = 6;
+    Com<IDCompositionVisual2> pointerRoot_, ring_[kRings], halo_;
+    Com<IDCompositionEffectGroup> ringEffect_[kRings];
+    Com<IDCompositionScaleTransform> ringScale_[kRings];
+    Com<IDCompositionSurface> ringSurf_[2], haloSurf_;
+    int nextRing_ = 0, ringSize_ = 0, haloSize_ = 0;
+    bool haloOn_ = false;
     UINT32 pointer_ = 0;  // puntero que está dibujando (0 = ninguno)
     bool rightDown_ = false;
 };

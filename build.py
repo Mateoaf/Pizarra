@@ -4,12 +4,17 @@
     .venv\\Scripts\\python build.py test      compila y pasa las pruebas (núcleo + integración)
     .venv\\Scripts\\python build.py test core solo las pruebas del núcleo
     .venv\\Scripts\\python build.py run       compila y ejecuta
-    .venv\\Scripts\\python build.py dist      compila la versión para repartir: dist\\Pizarra.exe y su huella SHA-256
+    .venv\\Scripts\\python build.py dist      compila la versión para repartir: dist\\Pizarra.exe, su huella SHA-256
+                                            y los manifiestos de winget (dist\\winget)
+    .venv\\Scripts\\python build.py huella    rehace la huella y los manifiestos de un dist\\Pizarra.exe ya firmado
+
+El repositorio público sale de la variable PIZARRA_REPO («usuario/nombre»); por defecto, el de REPOSITORIO.
 """
 import concurrent.futures
 import hashlib
 import math
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -18,6 +23,9 @@ import zlib
 
 RAIZ = os.path.dirname(os.path.abspath(__file__))
 SALIDA = os.path.join(RAIZ, "build")
+DIST = os.path.join(RAIZ, "dist")
+# Dónde se publica: las direcciones de los manifiestos de winget salen de aquí.
+REPOSITORIO = os.environ.get("PIZARRA_REPO", "Mateoaf/Pizarra")
 ZIG = [sys.executable, "-m", "ziglang"]
 OPCIONES = ["-target", "x86_64-windows-gnu", "-std=c++20", "-Os", "-Wall", "-Wextra",
             "-Wno-unused-parameter", "-Wno-missing-field-initializers", "-fno-exceptions",
@@ -71,17 +79,32 @@ def compilar(cpps, extra=()):
 
 
 def enlazar(objs, exe, extra):
+    nuevo = exe + ".nuevo"
     r = subprocess.run(ZIG + ["c++", "-target", "x86_64-windows-gnu", "-s", "-Wl,--gc-sections", *objs, *extra,
-                              "-o", exe], capture_output=True, text=True, encoding="utf-8", errors="replace")
+                              "-o", nuevo], capture_output=True, text=True, encoding="utf-8", errors="replace")
     if r.returncode:
         print(r.stdout + r.stderr)
         sys.exit("Error de enlace.")
     # Sin la fecha de enlace en la cabecera: el mismo código da el mismo ejecutable y la misma huella SHA-256.
-    with open(exe, "r+b") as f:
+    with open(nuevo, "r+b") as f:
         f.seek(0x3C)
         pe = struct.unpack("<I", f.read(4))[0]
         f.seek(pe + 8)
         f.write(b"\0\0\0\0")
+    # Si el exe está abierto, Windows no deja sobrescribirlo, pero sí cambiarle el nombre: el abierto sigue
+    # funcionando como .viejo y el nuevo ocupa su sitio.
+    try:
+        os.replace(nuevo, exe)
+    except PermissionError:
+        viejo = exe + ".viejo"
+        try:
+            if os.path.exists(viejo):
+                os.remove(viejo)
+            os.replace(exe, viejo)
+        except OSError:
+            sys.exit(f"No puedo sustituir {exe}: está abierto y queda otro {viejo} abierto también.")
+        os.replace(nuevo, exe)
+        print(f"{os.path.basename(exe)} estaba abierto: la copia abierta sigue como {os.path.basename(viejo)}.")
 
 
 def dibujar_icono(n):
@@ -235,17 +258,97 @@ def distribuir():
     print("Importa: " + ", ".join(dlls))
     if ajenas:
         sys.exit(f"Importa bibliotecas que no son de Windows: {ajenas}")
-    dist = os.path.join(RAIZ, "dist")
-    os.makedirs(dist, exist_ok=True)
-    destino = os.path.join(dist, "Pizarra.exe")
+    version = version_de_la_app()
+    # En GitHub Actions, la etiqueta que publica (v1.0.0) tiene que coincidir con la versión de app.rc.
+    if os.environ.get("GITHUB_REF_TYPE") == "tag" and os.environ.get("GITHUB_REF_NAME") != "v" + version:
+        sys.exit(f"La etiqueta {os.environ.get('GITHUB_REF_NAME')} no coincide con la versión de app.rc ({version}).")
+    os.makedirs(DIST, exist_ok=True)
+    destino = os.path.join(DIST, "Pizarra.exe")
     shutil.copyfile(exe, destino)
-    with open(destino, "rb") as f:
-        huella = hashlib.sha256(f.read()).hexdigest().upper()
-    with open(os.path.join(dist, "Pizarra.exe.sha256"), "w", encoding="ascii", newline="\r\n") as f:
-        f.write(f"{huella}  Pizarra.exe\n")
     print(f"dist\\Pizarra.exe: {tam / 1024:.0f} KB")
+    huella_y_manifiestos()
+    if os.environ.get("GITHUB_ACTIONS"):
+        print("[SIN PROBAR] En GitHub Actions no se arranca la app (no hay escritorio en el que dibujar).")
+    else:
+        probar_ruta_rara(destino)
+
+
+def version_de_la_app():
+    with open(os.path.join(RAIZ, "src", "app", "app.rc"), encoding="utf-8") as f:
+        m = re.search(r'VALUE "FileVersion", "(\d+\.\d+\.\d+)"', f.read())
+    if not m:
+        sys.exit("No encuentro FileVersion en app.rc.")
+    return m.group(1)
+
+
+def huella_y_manifiestos():
+    """Pizarra.exe.sha256 y los tres manifiestos de winget para el dist\\Pizarra.exe que haya (firmado o no)."""
+    exe = os.path.join(DIST, "Pizarra.exe")
+    if not os.path.exists(exe):
+        sys.exit("No hay dist\\Pizarra.exe: primero, build.py dist.")
+    with open(exe, "rb") as f:
+        huella = hashlib.sha256(f.read()).hexdigest().upper()
+    with open(os.path.join(DIST, "Pizarra.exe.sha256"), "w", encoding="ascii", newline="\r\n") as f:
+        f.write(f"{huella}  Pizarra.exe\n")
     print(f"SHA-256: {huella}")
-    probar_ruta_rara(destino)
+    carpeta = manifiestos_winget(version_de_la_app(), huella)
+    print(f"Manifiestos de winget en {os.path.relpath(carpeta, RAIZ)}")
+
+
+def manifiestos_winget(version, huella):
+    """Los tres archivos que se envían a microsoft/winget-pkgs, en la misma ruta que tendrán allí."""
+    usuario = REPOSITORIO.split("/")[0]
+    paquete = f"{usuario}.Pizarra"
+    web = f"https://github.com/{REPOSITORIO}"
+    carpeta = os.path.join(DIST, "winget", "manifests", usuario[0].lower(), usuario, "Pizarra", version)
+    if os.path.isdir(os.path.join(DIST, "winget")):
+        shutil.rmtree(os.path.join(DIST, "winget"))
+    os.makedirs(carpeta)
+    esquema = "1.10.0"
+    comun = f"PackageIdentifier: {paquete}\nPackageVersion: {version}\n"
+    archivos = {
+        f"{paquete}.yaml": (
+            f"# yaml-language-server: $schema=https://aka.ms/winget-manifest.version.{esquema}.schema.json\n\n"
+            f"{comun}DefaultLocale: en-US\nManifestType: version\nManifestVersion: {esquema}\n"),
+        f"{paquete}.installer.yaml": (
+            f"# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.{esquema}.schema.json\n\n"
+            f"{comun}"
+            "MinimumOSVersion: 10.0.19041.0\n"  # Windows 10 2004: lo pide WDA_EXCLUDEFROMCAPTURE
+            "InstallerType: portable\n"
+            "Commands:\n- pizarra\n"
+            "Installers:\n"
+            "- Architecture: x64\n"
+            f"  InstallerUrl: {web}/releases/download/v{version}/Pizarra.exe\n"
+            f"  InstallerSha256: {huella}\n"
+            f"ManifestType: installer\nManifestVersion: {esquema}\n"),
+        f"{paquete}.locale.en-US.yaml": (
+            f"# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.{esquema}.schema.json\n\n"
+            f"{comun}"
+            "PackageLocale: en-US\n"
+            f"Publisher: {usuario}\n"
+            f"PublisherUrl: https://github.com/{usuario}\n"
+            f"PublisherSupportUrl: {web}/issues\n"
+            f"Author: {usuario}\n"
+            "PackageName: Pizarra\n"
+            f"PackageUrl: {web}\n"
+            "License: MIT\n"
+            f"LicenseUrl: {web}/blob/main/LICENSE\n"
+            f"Copyright: Copyright (c) 2026 {usuario}\n"
+            "ShortDescription: Draw, point and censor on top of your screen while you share it on Discord, Meet, Teams, Zoom or OBS.\n"
+            "Description: |-\n"
+            "  Pizarra is a tiny native app (under 1 MB) for drawing over the screen you share.\n"
+            "  The audience sees your strokes, censor boxes, spotlight, laser and zoom; the toolbar, menus, settings\n"
+            "  and your private notes are hidden from the capture. No network, no telemetry, nothing running while idle.\n"
+            "Moniker: pizarra\n"
+            "Tags:\n- annotation\n- discord\n- drawing\n- presentation\n- screen-annotation\n- screen-sharing\n"
+            "- whiteboard\n- zoom\n"
+            f"ReleaseNotesUrl: {web}/releases/tag/v{version}\n"
+            f"ManifestType: defaultLocale\nManifestVersion: {esquema}\n"),
+    }
+    for nombre_archivo, texto in archivos.items():
+        with open(os.path.join(carpeta, nombre_archivo), "w", encoding="utf-8", newline="\n") as f:
+            f.write(texto)
+    return carpeta
 
 
 def probar_ruta_rara(exe):
@@ -316,6 +419,8 @@ def main():
         subprocess.Popen([compilar_app()])
     elif orden == "dist":
         distribuir()
+    elif orden == "huella":
+        huella_y_manifiestos()
     else:
         sys.exit(__doc__)
 

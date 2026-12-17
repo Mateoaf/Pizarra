@@ -1,0 +1,111 @@
+# Compila Pizarra en un equipo limpio de GitHub, pasa las pruebas del núcleo y prepara la versión para repartir.
+# Con una etiqueta v1.2.3 además la firma con SignPath (si está configurado) y deja una release en borrador,
+# que se publica a mano después de revisarla.
+#
+# Configuración del repositorio (Settings → Secrets and variables → Actions):
+#   secreto  SIGNPATH_API_TOKEN          token de la API de SignPath (usuario de CI con permiso de enviar)
+#   variable SIGNPATH_ORGANIZATION_ID    identificador de la organización en SignPath
+# Sin ellos, la release sale sin firmar.
+name: Compilar
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*.*.*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compilar:
+    runs-on: windows-latest
+    env:
+      PIZARRA_REPO: ${{ github.repository }}
+      SIGNPATH_ORGANIZATION_ID: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Instalar el compilador (Zig 0.17.1)
+        run: python -m pip install ziglang==0.17.1
+
+      - name: Pruebas del núcleo
+        run: python build.py test core
+
+      # Las de integración no: necesitan un escritorio de verdad, con captura de pantalla y ratón.
+      - name: Compilar la versión para repartir
+        run: python build.py dist
+
+      - name: Subir el exe sin firmar
+        id: sin-firmar
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: Pizarra-sin-firmar
+          path: dist/Pizarra.exe
+          if-no-files-found: error
+
+      - name: Firmar con SignPath
+        if: startsWith(github.ref, 'refs/tags/v') && env.SIGNPATH_ORGANIZATION_ID != ''
+        uses: signpath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb  # v3.3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: pizarra
+          signing-policy-slug: release-signing
+          github-artifact-id: ${{ steps.sin-firmar.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: dist/firmado
+
+      - name: Comprobar la firma y rehacer la huella y los manifiestos
+        if: startsWith(github.ref, 'refs/tags/v') && env.SIGNPATH_ORGANIZATION_ID != ''
+        shell: pwsh
+        run: |
+          Move-Item dist/firmado/Pizarra.exe dist/Pizarra.exe -Force
+          $firma = Get-AuthenticodeSignature dist/Pizarra.exe
+          "Firma: $($firma.Status), $($firma.SignerCertificate.Subject)"
+          if ($firma.Status -ne 'Valid') { throw "La firma no es válida: $($firma.StatusMessage)" }
+          python build.py huella
+
+      - name: Subir el exe y su huella
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: Pizarra
+          path: |
+            dist/Pizarra.exe
+            dist/Pizarra.exe.sha256
+          if-no-files-found: error
+
+      - name: Subir los manifiestos de winget
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: winget
+          path: dist/winget
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: compilar
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write  # solo este trabajo puede crear la release
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: Pizarra
+          path: dist
+
+      - name: Crear la release en borrador
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ETIQUETA: ${{ github.ref_name }}
+        run: |
+          huella=$(cut -d' ' -f1 dist/Pizarra.exe.sha256)
+          printf 'Pizarra %s para Windows 10 (2004) y 11, de 64 bits. No se instala: se abre con doble clic.\n\nSHA-256 de `Pizarra.exe`: `%s`\n\nCompruébala con `Get-FileHash .\\Pizarra.exe`.\n' \
+            "${ETIQUETA#v}" "$huella" > notas.md
+          gh release create "$ETIQUETA" dist/Pizarra.exe dist/Pizarra.exe.sha256 \
+            --repo "$GITHUB_REPOSITORY" --draft --title "Pizarra ${ETIQUETA#v}" --notes-file notas.md

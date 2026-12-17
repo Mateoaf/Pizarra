@@ -19,6 +19,7 @@ BEGIN
       VALUE "ProductVersion", "1.0.0"
       VALUE "OriginalFilename", "Pizarra.exe"
       VALUE "InternalName", "Pizarra"
+      VALUE "LegalCopyright", "© 2026 Mateoaf. Licencia MIT."
     END
   END
   BLOCK "VarFileInfo"

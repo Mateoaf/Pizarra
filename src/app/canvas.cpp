@@ -301,6 +301,8 @@ LRESULT Canvas::OnPointer(UINT m, WPARAM w) {
         }
         if (id != pointer_) return -1;
         pointer_ = 0;
+        // Con movimientos rápidos, el último punto llega solo con el evento de soltar.
+        g_app.PointerMove(this, {local});
         g_app.PointerUp(this);
         return 0;
     }

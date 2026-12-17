@@ -14,8 +14,9 @@ class DesktopCapture {
 public:
     bool Init(HMONITOR monitor);
     void Release();
-    // Recoge imágenes durante `ms` milisegundos, procesando mensajes entre medias. Se queda con la última.
-    bool Grab(DWORD ms, const std::function<void()>& pump);
+    // Recoge imágenes durante `ms` milisegundos, procesando mensajes entre medias. Se queda con la última;
+    // `onFrame` se llama con cada imagen nueva (para comprobar fotograma a fotograma).
+    bool Grab(DWORD ms, const std::function<void()>& pump, const std::function<void()>& onFrame = {});
     uint32_t Px(int x, int y) const { return px_[(size_t)y * w_ + x]; }  // BGRA en un uint32 (0xAARRGGBB)
     int Width() const { return w_; }
     int Height() const { return h_; }

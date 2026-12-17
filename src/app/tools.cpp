@@ -458,6 +458,7 @@ void App::PointerMove(Canvas* c, const std::vector<Pt>& pts) {
             break;
         default:  // lápiz y subrayador
             if (shift) {
+                StopTimer(hwnd_, kTimerSmart);  // con Mayús ya es una recta: sin forma inteligente
                 live_.pts = {first, core::SnapAngle(first, p)};
             } else {
                 for (Pt q : pts)
@@ -633,7 +634,7 @@ void App::RenderLive() {
 
 void App::OnSmartTimer() {
     StopTimer(hwnd_, kTimerSmart);
-    if (drag_ != Drag::Stroke || live_.tool != core::Tool::Pen || smartDone_) return;
+    if (drag_ != Drag::Stroke || live_.tool != core::Tool::Pen || smartDone_ || ShiftDown()) return;
     core::Shape sh;
     if (!core::RecognizeShape(live_.pts, &sh)) return;
     smartOrig_ = live_.pts;
@@ -881,6 +882,12 @@ void App::RenderLaser() {
     laserPending_ = false;
     if (!laserCanvas_ || laser_.empty()) return;
     double now = NowSeconds();
+    if (now - laserAt_ < kFrameSeconds) {  // ya hay un fotograma reciente: el siguiente lo pinta el temporizador
+        StartTimer(hwnd_, kTimerLaser, (UINT)std::ceil((kFrameSeconds - (now - laserAt_)) * 1000));
+        return;
+    }
+    laserAt_ = now;
+    StopTimer(hwnd_, kTimerLaser);
     // Se apagan los puntos viejos; la punta se queda mientras el cursor esté encima.
     size_t drop = 0;
     while (drop + 1 < laser_.size() && now - laser_[drop].t > kLaserLife) ++drop;
@@ -894,14 +901,12 @@ void App::RenderLaser() {
     laserCanvas_->DrawLaser(dirty, [&](ID2D1DeviceContext* dc) { DrawLaser(dc, trail, now, color, w); });
     laserDrawn_ = nb;
     g_gfx.Commit();
-    if (laser_.size() > 1) {  // queda estela por apagar: otro fotograma
-        DwmFlush();
-        laserPending_ = true;
-        PostMessageW(hwnd_, WM_APP_LASER, 0, 0);
-    }
+    // Queda estela por apagar: otro fotograma. Con la punta sola y quieta, nada.
+    if (laser_.size() > 1) StartTimer(hwnd_, kTimerLaser, (UINT)(kFrameSeconds * 1000) + 1);
 }
 
 void App::ClearLaserTrail() {
+    StopTimer(hwnd_, kTimerLaser);
     laser_.clear();
     laserDrawn_ = {};
     if (laserCanvas_) {
@@ -937,6 +942,7 @@ void App::SetFocus(bool on) {
         FollowFocus();
     } else {
         SetRawInput(false);
+        StopTimer(hwnd_, kTimerFocus);
         if (Canvas* c = CanvasFor(focusSurface_)) c->HideFocus();
         focusSurface_ = -1;
         ReleaseIdleCanvases();
@@ -961,6 +967,12 @@ void App::UpdateFocusShape() {
 void App::FollowFocus() {
     focusPending_ = false;
     if (!focusOn_) return;
+    double now = NowSeconds();
+    if (now - focusAt_ < kFrameSeconds) {  // el ratón manda más movimientos que fotogramas
+        StartTimer(hwnd_, kTimerFocus, (UINT)std::ceil((kFrameSeconds - (now - focusAt_)) * 1000));
+        return;
+    }
+    focusAt_ = now;
     POINT p;
     GetCursorPos(&p);
     Monitor* m = MonitorAt(p);
@@ -978,7 +990,6 @@ void App::FollowFocus() {
     if (!c) return;
     c->MoveFocus(c->ToLocal(p));
     g_gfx.Commit();
-    DwmFlush();  // como mucho una vez por fotograma
 }
 
 // ---------------------------------------------------------------- menú radial
@@ -1031,6 +1042,75 @@ void App::CopyScreen(bool crop) {
     CaptureToClipboard(mon, mi.rcMonitor);
 }
 
+namespace {
+
+// PNG de 32 bits a partir de píxeles BGRA de arriba abajo.
+bool EncodePng(const uint32_t* px, int w, int h, std::vector<uint8_t>* out) {
+    Com<IWICImagingFactory> wic;
+    Com<IStream> stream;
+    if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, __uuidof(IWICImagingFactory),
+                                (void**)wic.put())) ||
+        FAILED(CreateStreamOnHGlobal(nullptr, TRUE, stream.put())))
+        return false;
+    Com<IWICBitmapEncoder> enc;
+    Com<IWICBitmapFrameEncode> frame;
+    WICPixelFormatGUID fmt = GUID_WICPixelFormat32bppBGRA;
+    UINT stride = (UINT)w * 4;
+    if (FAILED(wic->CreateEncoder(GUID_ContainerFormatPng, nullptr, enc.put())) ||
+        FAILED(enc->Initialize(stream.get(), WICBitmapEncoderNoCache)) || FAILED(enc->CreateNewFrame(frame.put(), nullptr)) ||
+        FAILED(frame->Initialize(nullptr)) || FAILED(frame->SetSize(w, h)) || FAILED(frame->SetPixelFormat(&fmt)) ||
+        !IsEqualGUID(fmt, GUID_WICPixelFormat32bppBGRA) ||
+        FAILED(frame->WritePixels(h, stride, stride * h, (BYTE*)px)) || FAILED(frame->Commit()) || FAILED(enc->Commit()))
+        return false;
+    HGLOBAL hg = nullptr;
+    if (FAILED(GetHGlobalFromStream(stream.get(), &hg)) || !hg) return false;
+    STATSTG st{};
+    if (FAILED(stream->Stat(&st, STATFLAG_NONAME))) return false;
+    out->resize((size_t)st.cbSize.QuadPart);
+    memcpy(out->data(), GlobalLock(hg), out->size());
+    GlobalUnlock(hg);
+    return true;
+}
+
+// CF_DIB de 24 bits (de abajo arriba) a partir de píxeles BGRA de arriba abajo. Sin alfa: una captura no lo
+// necesita y ocupa una cuarta parte menos mientras esté en el portapapeles (que la guarda en esta app).
+HGLOBAL MakeDib(const uint32_t* px, int w, int h) {
+    size_t stride = ((size_t)w * 3 + 3) & ~(size_t)3;
+    HGLOBAL g = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, sizeof(BITMAPINFOHEADER) + stride * h);
+    if (!g) return nullptr;
+    auto* dst = (BYTE*)GlobalLock(g);
+    BITMAPINFOHEADER hdr{};
+    hdr.biSize = sizeof hdr;
+    hdr.biWidth = w;
+    hdr.biHeight = h;
+    hdr.biPlanes = 1;
+    hdr.biBitCount = 24;
+    hdr.biCompression = BI_RGB;
+    hdr.biSizeImage = (DWORD)(stride * h);
+    memcpy(dst, &hdr, sizeof hdr);
+    for (int y = 0; y < h; ++y) {
+        BYTE* row = dst + sizeof hdr + stride * (h - 1 - y);
+        const uint32_t* src = px + (size_t)y * w;
+        for (int x = 0; x < w; ++x) {
+            row[x * 3] = (BYTE)src[x];
+            row[x * 3 + 1] = (BYTE)(src[x] >> 8);
+            row[x * 3 + 2] = (BYTE)(src[x] >> 16);
+        }
+    }
+    GlobalUnlock(g);
+    return g;
+}
+
+HGLOBAL CopyToGlobal(const std::vector<uint8_t>& data) {
+    HGLOBAL g = GlobalAlloc(GMEM_MOVEABLE, data.size());
+    if (!g) return nullptr;
+    memcpy(GlobalLock(g), data.data(), data.size());
+    GlobalUnlock(g);
+    return g;
+}
+
+}  // namespace
+
 bool App::CaptureToClipboard(HMONITOR, RECT r) {
     // Ni la selección ni el texto a medio escribir salen en la copia: la capa del trazo en curso se vacía antes.
     for (Monitor& m : monitors_)
@@ -1039,81 +1119,111 @@ bool App::CaptureToClipboard(HMONITOR, RECT r) {
     DwmFlush();
     DwmFlush();
     int w = r.right - r.left, h = r.bottom - r.top;
-    bool ok = false;
     // Copia de GDI: compone lo que se ve, deja fuera las ventanas privadas y no crea otro dispositivo gráfico.
-    BITMAPINFO bi{};
-    bi.bmiHeader.biSize = sizeof bi.bmiHeader;
-    bi.bmiHeader.biWidth = w;
-    bi.bmiHeader.biHeight = -h;
-    bi.bmiHeader.biPlanes = 1;
-    bi.bmiHeader.biBitCount = 32;
-    void* bits = nullptr;
-    HDC screen = GetDC(nullptr);
-    HDC mem = CreateCompatibleDC(screen);
-    HBITMAP dib = CreateDIBSection(screen, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
-    if (dib && mem) {
-        HGDIOBJ old = SelectObject(mem, dib);
-        ok = BitBlt(mem, 0, 0, w, h, screen, r.left, r.top, SRCCOPY | CAPTUREBLT);
-        SelectObject(mem, old);
+    std::vector<uint32_t> px;
+    {
+        BITMAPINFO bi{};
+        bi.bmiHeader.biSize = sizeof bi.bmiHeader;
+        bi.bmiHeader.biWidth = w;
+        bi.bmiHeader.biHeight = -h;
+        bi.bmiHeader.biPlanes = 1;
+        bi.bmiHeader.biBitCount = 32;
+        void* bits = nullptr;
+        HDC screen = GetDC(nullptr);
+        HDC mem = CreateCompatibleDC(screen);
+        HBITMAP dib = CreateDIBSection(screen, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
+        bool ok = false;
+        if (dib && mem) {
+            HGDIOBJ old = SelectObject(mem, dib);
+            ok = BitBlt(mem, 0, 0, w, h, screen, r.left, r.top, SRCCOPY | CAPTUREBLT);
+            SelectObject(mem, old);
+        }
+        ReleaseDC(nullptr, screen);
+        if (mem) DeleteDC(mem);
+        if (ok) {
+            px.assign((uint32_t*)bits, (uint32_t*)bits + (size_t)w * h);
+            for (uint32_t& p : px) p |= 0xFF000000;
+        }
+        if (dib) DeleteObject(dib);
     }
-    ReleaseDC(nullptr, screen);
-    if (mem) DeleteDC(mem);
-    if (ok) {
-        auto* px = (uint32_t*)bits;
-        for (size_t i = 0; i < (size_t)w * h; ++i) px[i] |= 0xFF000000;
-        ok = false;
+    bool ok = false;
+    if (!px.empty()) {
+        std::vector<uint8_t> png;
+        bool havePng = EncodePng(px.data(), w, h, &png);
         for (int tries = 0; tries < 10 && !ok; ++tries) {
             ok = OpenClipboard(hwnd_);
             if (!ok) Sleep(20);
         }
-    }
-    if (ok) {
-        EmptyClipboard();
-        // Imagen de mapa de bits (de abajo arriba, como espera la mayoría de programas)...
-        size_t stride = (size_t)w * 4;
-        HGLOBAL g = GlobalAlloc(GMEM_MOVEABLE, sizeof(BITMAPINFOHEADER) + stride * h);
-        if (g) {
-            auto* dst = (BYTE*)GlobalLock(g);
-            BITMAPINFOHEADER hdr = bi.bmiHeader;
-            hdr.biHeight = h;
-            hdr.biCompression = BI_RGB;
-            hdr.biSizeImage = (DWORD)(stride * h);
-            memcpy(dst, &hdr, sizeof hdr);
-            for (int y = 0; y < h; ++y) memcpy(dst + sizeof hdr + stride * (h - 1 - y), (BYTE*)bits + stride * y, stride);
-            GlobalUnlock(g);
-            if (!SetClipboardData(CF_DIB, g)) GlobalFree(g);
-        }
-        // ...y PNG, que conservan mejor los chats.
-        Com<IWICImagingFactory> wic;
-        Com<IStream> stream;
-        if (SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, __uuidof(IWICImagingFactory),
-                                       (void**)wic.put())) &&
-            SUCCEEDED(CreateStreamOnHGlobal(nullptr, FALSE, stream.put()))) {
-            Com<IWICBitmapEncoder> enc;
-            Com<IWICBitmapFrameEncode> frame;
-            WICPixelFormatGUID fmt = GUID_WICPixelFormat32bppBGRA;
-            bool png = SUCCEEDED(wic->CreateEncoder(GUID_ContainerFormatPng, nullptr, enc.put())) &&
-                       SUCCEEDED(enc->Initialize(stream.get(), WICBitmapEncoderNoCache)) &&
-                       SUCCEEDED(enc->CreateNewFrame(frame.put(), nullptr)) && SUCCEEDED(frame->Initialize(nullptr)) &&
-                       SUCCEEDED(frame->SetSize(w, h)) && SUCCEEDED(frame->SetPixelFormat(&fmt)) &&
-                       IsEqualGUID(fmt, GUID_WICPixelFormat32bppBGRA) &&
-                       SUCCEEDED(frame->WritePixels(h, (UINT)stride, (UINT)(stride * h), (BYTE*)bits)) &&
-                       SUCCEEDED(frame->Commit()) && SUCCEEDED(enc->Commit());
-            HGLOBAL hg = nullptr;
-            if (png && SUCCEEDED(GetHGlobalFromStream(stream.get(), &hg)) && hg) {
-                if (!SetClipboardData(RegisterClipboardFormatW(L"PNG"), hg)) GlobalFree(hg);
-            } else if (SUCCEEDED(GetHGlobalFromStream(stream.get(), &hg)) && hg) {
-                GlobalFree(hg);
+        if (ok) {
+            EmptyClipboard();  // avisa al dueño anterior (quizá esta misma ventana) con WM_DESTROYCLIPBOARD
+            if (havePng) {
+                // El PNG va ya; el mapa de bits (9 MB a 1080p) solo se hace si algún programa lo pide.
+                HGLOBAL g = CopyToGlobal(png);
+                if (g && !SetClipboardData(RegisterClipboardFormatW(L"PNG"), g)) GlobalFree(g);
+                clipPng_ = std::move(png);
+                clipW_ = w;
+                clipH_ = h;
+                SetClipboardData(CF_DIB, nullptr);
+            } else {
+                HGLOBAL g = MakeDib(px.data(), w, h);
+                if (g && !SetClipboardData(CF_DIB, g)) GlobalFree(g);
             }
+            CloseClipboard();
         }
-        CloseClipboard();
     }
-    if (dib) DeleteObject(dib);
     RenderOverlay();
     g_gfx.Commit();
     Notify(Tx(ok ? S::Copied : S::CopyFailed), 2500);
-    Log(ok ? "Copiado al portapapeles (%dx%d)" : "No se pudo copiar (%dx%d)", w, h);
+    Log(ok ? "Copiado al portapapeles (%dx%d, PNG de %zu KB)" : "No se pudo copiar (%dx%d, %zu)", w, h, clipPng_.size() / 1024);
     return ok;
+}
+
+void App::RenderClipboardDib() {
+    // Otro programa pide el mapa de bits de la última copia: se descomprime el PNG guardado.
+    if (clipPng_.empty()) return;
+    Com<IWICImagingFactory> wic;
+    Com<IWICStream> stream;
+    Com<IWICBitmapDecoder> dec;
+    Com<IWICBitmapFrameDecode> frame;
+    Com<IWICFormatConverter> conv;
+    std::vector<uint32_t> px((size_t)clipW_ * clipH_);
+    if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, __uuidof(IWICImagingFactory),
+                                (void**)wic.put())) ||
+        FAILED(wic->CreateStream(stream.put())) ||
+        FAILED(stream->InitializeFromMemory(clipPng_.data(), (DWORD)clipPng_.size())) ||
+        FAILED(wic->CreateDecoderFromStream(stream.get(), nullptr, WICDecodeMetadataCacheOnDemand, dec.put())) ||
+        FAILED(dec->GetFrame(0, frame.put())) || FAILED(wic->CreateFormatConverter(conv.put())) ||
+        FAILED(conv->Initialize(frame.get(), GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone, nullptr, 0,
+                                WICBitmapPaletteTypeCustom)) ||
+        FAILED(conv->CopyPixels(nullptr, (UINT)clipW_ * 4, (UINT)(px.size() * 4), (BYTE*)px.data()))) {
+        Log("No se pudo preparar el mapa de bits del portapapeles");
+        return;
+    }
+    HGLOBAL g = MakeDib(px.data(), clipW_, clipH_);
+    if (g && !SetClipboardData(CF_DIB, g)) {
+        GlobalFree(g);
+        return;
+    }
+    clipPng_.clear();  // ya no hace falta: el mapa de bits queda hecho
+    clipPng_.shrink_to_fit();
+}
+
+void App::ClipboardMessage(UINT m) {
+    switch (m) {
+    case WM_RENDERFORMAT:
+        RenderClipboardDib();
+        break;
+    case WM_RENDERALLFORMATS:  // la app se cierra siendo dueña del portapapeles: se deja todo hecho
+        if (OpenClipboard(hwnd_)) {
+            if (GetClipboardOwner() == hwnd_) RenderClipboardDib();
+            CloseClipboard();
+        }
+        break;
+    case WM_DESTROYCLIPBOARD:
+        clipPng_.clear();
+        clipPng_.shrink_to_fit();
+        break;
+    }
 }
 
 // ---------------------------------------------------------------- cursor y teclado

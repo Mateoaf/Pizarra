@@ -18,7 +18,24 @@ namespace {
 struct Geo {
     Com<ID2D1Geometry> body;  // trazo, cuerpo de la flecha, rectángulo, elipse o contorno del texto
     Com<ID2D1Geometry> head;  // punta de flecha
+    uint64_t shape = 0;       // huella de lo que da forma al trazo: si se mueve o se edita, se rehace
 };
+
+// Huella FNV-1a de la forma: puntos, grosor, texto... (el color no cuenta: no cambia la geometría).
+uint64_t ShapeKey(const Stroke& s) {
+    uint64_t h = 1469598103934665603ull;
+    auto mix = [&](const void* p, size_t n) {
+        for (size_t i = 0; i < n; ++i) h = (h ^ ((const unsigned char*)p)[i]) * 1099511628211ull;
+    };
+    mix(s.pts.data(), s.pts.size() * sizeof(Pt));
+    mix(&s.width, sizeof s.width);
+    mix(&s.fontSize, sizeof s.fontSize);
+    mix(&s.number, sizeof s.number);
+    uint8_t flags = (uint8_t)s.tool | (s.rounded ? 0x40 : 0) | (s.mono ? 0x80 : 0);
+    mix(&flags, 1);
+    mix(s.text.data(), s.text.size() * sizeof(wchar_t));
+    return h;
+}
 std::unordered_map<uint32_t, Geo> g_cache;
 Com<ID2D1SolidColorBrush> g_brush;
 Com<ID2D1StrokeStyle> g_round, g_dash;
@@ -370,8 +387,13 @@ void DrawStroke(ID2D1DeviceContext* dc, const Stroke& s) {
     Geo built;
     const Geo* g;
     if (s.id) {
+        uint64_t key = ShapeKey(s);
         auto it = g_cache.find(s.id);
-        if (it == g_cache.end()) it = g_cache.emplace(s.id, Build(s)).first;
+        if (it == g_cache.end() || it->second.shape != key) {
+            Geo fresh = Build(s);
+            fresh.shape = key;
+            it = g_cache.insert_or_assign(s.id, std::move(fresh)).first;
+        }
         g = &it->second;
     } else {
         built = Build(s);  // trazo en curso: cambia en cada fotograma

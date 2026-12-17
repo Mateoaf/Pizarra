@@ -177,6 +177,8 @@ private:
     void OnSmartTimer();
     void UpdateCursor();
     bool CaptureToClipboard(HMONITOR mon, RECT screenRect);
+    void RenderClipboardDib();
+    void ClipboardMessage(UINT m);
     float FocusDiameterPx(int surface) const;
     float FontPxFor(int surface) const;
 
@@ -231,13 +233,16 @@ private:
     core::Stroke text_;
     Canvas* textCanvas_ = nullptr;
     int textMerge_ = 0;           // 1 si se edita un texto que ya existía
-    // Recorte para copiar.
+    // Recorte para copiar y última copia (el PNG; el mapa de bits se hace si alguien lo pide).
     bool cropArmed_ = false;
+    std::vector<uint8_t> clipPng_;
+    int clipW_ = 0, clipH_ = 0;
     // Láser.
     std::vector<LaserPoint> laser_;
     Canvas* laserCanvas_ = nullptr;
     core::Box laserDrawn_;
     bool laserPending_ = false;
+    double laserAt_ = 0, focusAt_ = 0;  // último pintado
     // Foco.
     bool focusOn_ = false, focusRect_ = false, focusPending_ = false, rawInput_ = false;
     int focusSizeRef_ = 240;      // diámetro a 720p
@@ -266,4 +271,7 @@ constexpr UINT WM_APP_WARN = WM_APP + 4;
 constexpr UINT WM_APP_LASER = WM_APP + 5;
 constexpr UINT WM_APP_FOCUS = WM_APP + 6;
 
-constexpr UINT_PTR kTimerInk = 10, kTimerPoll = 11, kTimerDisplay = 12, kTimerRecover = 13, kTimerSmart = 14;
+constexpr UINT_PTR kTimerInk = 10, kTimerPoll = 11, kTimerDisplay = 12, kTimerRecover = 13, kTimerSmart = 14,
+                    kTimerLaser = 15, kTimerFocus = 16;
+// Ritmo de pintado del láser y del foco: un fotograma cada ~16 ms, solo mientras se mueven.
+constexpr double kFrameSeconds = 0.015;

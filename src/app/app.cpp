@@ -178,10 +178,18 @@ void App::RecoverDevice() {
     if (cropFrame_) cropFrame_->Destroy();
     cropArmed_ = false;
     drawSurface_ = -1;
-    for (Monitor& m : monitors_) {
-        if (m.canvas) m.canvas->Destroy();
-        m.canvas.reset();
-    }
+    // Los lienzos viejos siguen en pantalla hasta que se ven los nuevos: la censura no deja ni un fotograma
+    // sin tapar (si el dispositivo se perdió de verdad, su contenido puede haberse ido ya; ver DECISIONES.md).
+    std::vector<std::unique_ptr<Canvas>> old;
+    for (Monitor& m : monitors_)
+        if (m.canvas) {
+            m.canvas->SetDrawMode(false);
+            old.push_back(std::move(m.canvas));
+        }
+    auto dropOld = [&] {
+        for (auto& c : old) c->Destroy();
+        old.clear();
+    };
     if (bar_) bar_->DestroyAll();
     bar_.reset();
     radial_.reset();
@@ -195,6 +203,7 @@ void App::RecoverDevice() {
         bar_.reset();
         radial_.reset();
         cropFrame_.reset();
+        dropOld();
         StartTimer(hwnd_, kTimerRecover, 1000);
         return;
     }
@@ -204,13 +213,22 @@ void App::RecoverDevice() {
     if (focus) FollowFocus();
     RenderOverlay();
     g_gfx.Commit();
+    if (!old.empty()) {
+        DwmFlush();
+        DwmFlush();
+        dropOld();
+    }
 }
 
 LONG WINAPI App::CrashFilter(EXCEPTION_POINTERS* e) {
     // Si algo falla, el lienzo no puede quedarse tapando la pantalla ni bloqueando clics.
     for (Monitor& m : g_app.monitors_)
         if (m.canvas && m.canvas->Hwnd()) ShowWindow(m.canvas->Hwnd(), SW_HIDE);
-    Log("FALLO 0x%08lX", e && e->ExceptionRecord ? e->ExceptionRecord->ExceptionCode : 0);
+    // Código y dirección relativa al ejecutable (se traduce con build\Pizarra.map): nada del usuario.
+    unsigned long long off = 0;
+    if (e && e->ExceptionRecord)
+        off = (unsigned long long)((char*)e->ExceptionRecord->ExceptionAddress - (char*)GetModuleHandleW(nullptr));
+    Log("FALLO 0x%08lX en +0x%llX", e && e->ExceptionRecord ? e->ExceptionRecord->ExceptionCode : 0, off);
     TerminateProcess(GetCurrentProcess(), 3);
     return EXCEPTION_EXECUTE_HANDLER;
 }
@@ -688,6 +706,14 @@ LRESULT App::HandleMessage(UINT m, WPARAM w, LPARAM l) {
         case kTimerInk: OnInkTimer(); break;
         case kTimerPoll: PollMomentary(); break;
         case kTimerSmart: OnSmartTimer(); break;
+        case kTimerLaser:
+            StopTimer(hwnd_, kTimerLaser);
+            RenderLaser();
+            break;
+        case kTimerFocus:
+            StopTimer(hwnd_, kTimerFocus);
+            FollowFocus();
+            break;
         case kTimerDisplay:
             StopTimer(hwnd_, kTimerDisplay);
             RefreshMonitors();
@@ -743,6 +769,11 @@ LRESULT App::HandleMessage(UINT m, WPARAM w, LPARAM l) {
     case WM_POWERBROADCAST:
         if (w == PBT_APMRESUMEAUTOMATIC && g_gfx.Lost()) g_deviceLost = true;
         return TRUE;
+    case WM_RENDERFORMAT:
+    case WM_RENDERALLFORMATS:
+    case WM_DESTROYCLIPBOARD:
+        ClipboardMessage(m);
+        return 0;
     case WM_QUERYENDSESSION:
         return TRUE;
     case WM_ENDSESSION:

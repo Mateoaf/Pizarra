@@ -1,10 +1,31 @@
-﻿# Prueba con entrada sintética sobre la app real: atajo, trazo con el ratón, Esc, foco y dibujo momentáneo.
+﻿# Prueba con entrada sintética sobre la app real: atajo, trazo con el ratón, Esc, foco, dibujo momentáneo,
+# menú radial, Mayús, forma inteligente, texto, borrador, foco en modo ratón y copiar.
 # Espera a que el usuario no toque el equipo y aborta si el lienzo no está bajo el cursor antes de pulsar.
+# Guarda y repone los ajustes y el texto del portapapeles del usuario.
 param([string]$Exe = "$PSScriptRoot\..\build\Pizarra.exe", [int]$Reposo = 10, [string]$Captura = "")
 
-Add-Type -ReferencedAssemblies System.Drawing @"
-using System; using System.Runtime.InteropServices; using System.Text; using System.Drawing;
+Add-Type -ReferencedAssemblies System.Drawing, System.Windows.Forms @"
+using System; using System.Runtime.InteropServices; using System.Text; using System.Drawing; using System.Threading;
+using System.Windows.Forms;
+// Fondo gris conocido que no se activa ni sale en la barra de tareas; cuenta los clics que le llegan.
+public class Fondo : Form {
+  public static int Clics;
+  public Fondo(int x, int y, int w, int h) {
+    FormBorderStyle = FormBorderStyle.None; StartPosition = FormStartPosition.Manual; Bounds = new Rectangle(x, y, w, h);
+    BackColor = Color.FromArgb(200, 200, 200); ShowInTaskbar = false; TopMost = true;
+    MouseDown += (s, e) => Clics++;
+  }
+  protected override bool ShowWithoutActivation { get { return true; } }
+  protected override CreateParams CreateParams { get { var p = base.CreateParams; p.ExStyle |= 0x08000000 | 0x80 | 0x8; return p; } }
+  public static Fondo Abre(int x, int y, int w, int h) {
+    Fondo f = null; var listo = new ManualResetEvent(false);
+    var t = new Thread(() => { f = new Fondo(x, y, w, h); f.Shown += (s, e) => listo.Set(); Application.Run(f); });
+    t.SetApartmentState(ApartmentState.STA); t.IsBackground = true; t.Start(); listo.WaitOne(5000); return f;
+  }
+  public void Cierra() { BeginInvoke(new Action(() => Close())); }
+}
 public static class W {
+  [DllImport("user32.dll")] public static extern uint GetDpiForSystem();
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT p);
@@ -26,6 +47,11 @@ public static class W {
   public static void Move(int x, int y) { mouse_event(0x8001, x * 65535 / (GetSystemMetrics(0) - 1), y * 65535 / (GetSystemMetrics(1) - 1), 0, UIntPtr.Zero); }
   public static void Down() { mouse_event(2, 0, 0, 0, UIntPtr.Zero); }
   public static void Up() { mouse_event(4, 0, 0, 0, UIntPtr.Zero); }
+  public static void RDown() { mouse_event(8, 0, 0, 0, UIntPtr.Zero); }
+  public static void RUp() { mouse_event(0x10, 0, 0, 0, UIntPtr.Zero); }
+  public static int Lum(int x, int y) {
+    using (var b = new Bitmap(1, 1)) { using (var g = Graphics.FromImage(b)) g.CopyFromScreen(x, y, 0, 0, b.Size); return b.GetPixel(0, 0).G; }
+  }
   public static void Save(int x0, int y0, int x1, int y1, string path) {
     using (var b = new Bitmap(x1 - x0, y1 - y0)) { using (var g = Graphics.FromImage(b)) g.CopyFromScreen(x0, y0, 0, 0, b.Size); b.Save(path); }
   }
@@ -42,11 +68,26 @@ public static class W {
 [W]::SetProcessDPIAware() | Out-Null
 $ok = 0; $mal = 0
 function Comprueba($cond, $texto) { if ($cond) { $script:ok++; "[OK] $texto" } else { $script:mal++; "[FALLO] $texto" } }
-function Suelta() { [W]::Up(); foreach ($k in 0x44, 0x12, 0x11) { [W]::Key($k, $true) } }
+function Suelta() { [W]::Up(); [W]::RUp(); foreach ($k in 0x44, 0x46, 0x12, 0x11, 0x10) { [W]::Key($k, $true) } }
+function Pulsa([byte[]]$teclas) { foreach ($k in $teclas) { [W]::Key($k, $false) }; [array]::Reverse($teclas); foreach ($k in $teclas) { [W]::Key($k, $true) }; Start-Sleep -Milliseconds 120 }
+function Memoria($tras) { $app.Refresh(); "  memoria tras {0}: {1:N1} MB" -f $tras, ($app.PrivateMemorySize64 / 1MB) }
+function Lienzo($x, $y) { if ([W]::ClassAt($x, $y) -ne "PizarraLienzo") { throw "El lienzo no está bajo el cursor en $x,$y`: no se pulsa" } }
+function Arrastra($puntos, [int]$quieto = 0) {
+  [W]::SetCursorPos($puntos[0][0], $puntos[0][1]) | Out-Null; Start-Sleep -Milliseconds 60
+  Lienzo $puntos[0][0] $puntos[0][1]
+  [W]::Down()
+  foreach ($p in $puntos) { [W]::Move($p[0], $p[1]); Start-Sleep -Milliseconds 8 }
+  if ($quieto) { Start-Sleep -Milliseconds $quieto }
+  [W]::Up(); Start-Sleep -Milliseconds 300
+}
 
 $t0 = Get-Date
 while ([W]::IdleMs() -lt $Reposo * 1000) { if (((Get-Date) - $t0).TotalMinutes -gt 5) { "Sin reposo del usuario en 5 min: no se prueba"; exit 2 }; Start-Sleep -Milliseconds 500 }
 
+$ajustes = "$env:APPDATA\Pizarra\ajustes.txt"; $copiaAjustes = "$env:TEMP\pizarra_ajustes_prueba.txt"
+if (Test-Path $ajustes) { Copy-Item $ajustes $copiaAjustes -Force }
+$textoUsuario = Get-Clipboard -Raw -ErrorAction SilentlyContinue
+$fondo = $null
 $fg = [W]::GetForegroundWindow()
 $antes = New-Object W+POINT; [W]::GetCursorPos([ref]$antes) | Out-Null
 Get-Process Pizarra -ErrorAction SilentlyContinue | Stop-Process
@@ -94,17 +135,121 @@ try {
   [W]::Key(0x11, $false); [W]::Key(0x12, $false); [W]::Key(0x42, $false); [W]::Key(0x42, $true); [W]::Key(0x12, $true); [W]::Key(0x11, $true)
   Start-Sleep -Milliseconds 400
   Comprueba ([W]::Yellow(740, $cy - 50, 1180, $cy + 50) - $base1 -lt 50 -and [W]::Yellow(740, $y2 - 30, 1140, $y2 + 30) - $base2 -lt 50) "Ctrl+Alt+B borra todo"
+  Memoria "la fase 1"
+  $s = [W]::GetDpiForSystem() / 96.0
+  $zona = { [W]::Yellow(740, $cy - 110, 1180, $cy + 110) - $base0 }
+  $base0 = [W]::Yellow(740, $cy - 110, 1180, $cy + 110)
+  # 5. Menú radial con un solo gesto: botón derecho, arrastrar hasta el amarillo y soltar.
+  [W]::SetCursorPos($cx, $cy) | Out-Null
+  Pulsa 0x11, 0x12, 0x44
+  Start-Sleep -Milliseconds 400
+  Lienzo $cx $cy
+  Pulsa 0x31  # 1: lápiz
+  [W]::RDown(); Start-Sleep -Milliseconds 250
+  Comprueba ([W]::ClassAt($cx, $cy) -eq "PizarraPanel") "El botón derecho abre el menú radial"
+  $amarillo = [int]($cy - 55 * $s)
+  for ($i = 1; $i -le 10; $i++) { [W]::Move($cx, [int]($cy + ($amarillo - $cy) * $i / 10)); Start-Sleep -Milliseconds 15 }
+  [W]::RUp(); Start-Sleep -Milliseconds 250
+  Comprueba ([W]::ClassAt($cx, $amarillo) -eq "PizarraLienzo") "Al soltar sobre un color, el menú radial se cierra"
+  # 6. Mayús: la línea a mano sale recta.
+  [W]::Key(0x10, $false)
+  $pts = @(); for ($i = 0; $i -le 34; $i++) { $pts += ,@((760 + $i * 10), [int]($cy + $i * 0.65 + 4 * [Math]::Sin($i / 2.0))) }
+  Arrastra $pts
+  [W]::Key(0x10, $true)
+  $fin = [W]::Yellow(1085, $cy - 6, 1100, $cy + 6); $abajo = [W]::Yellow(1085, $cy + 15, 1100, $cy + 30)
+  Comprueba ($fin -gt 20 -and $abajo -lt 10) "Con Mayús el trazo queda recto y horizontal (fin $fin, abajo $abajo)"
+  Comprueba ($fin -gt 20) "El color elegido en el menú radial es el amarillo"
+  Pulsa 0x11, 0x5A  # Ctrl+Z
+  Memoria "el menú radial y Mayús"
+  # 7. Forma inteligente: un rectángulo a mano que se deja quieto medio segundo.
+  $pts = @()
+  for ($i = 0; $i -le 34; $i++) { $pts += ,@((760 + $i * 10), [int]($cy - 80 + 3 * [Math]::Sin($i))) }
+  for ($i = 0; $i -le 16; $i++) { $pts += ,@([int](1100 + 3 * [Math]::Sin($i)), ($cy - 80 + $i * 10)) }
+  for ($i = 0; $i -le 34; $i++) { $pts += ,@((1100 - $i * 10), [int]($cy + 80 + 3 * [Math]::Sin($i))) }
+  for ($i = 0; $i -le 16; $i++) { $pts += ,@([int](760 + 3 * [Math]::Sin($i)), ($cy + 80 - $i * 10)) }
+  Arrastra $pts 800
+  $n1 = & $zona
+  Pulsa 0x11, 0x5A
+  $n2 = & $zona
+  Pulsa 0x11, 0x5A
+  $n3 = & $zona
+  Comprueba ($n1 -gt 1000 -and $n2 -gt 1000 -and $n3 -lt 50) "Forma inteligente: Ctrl+Z devuelve el trazo a mano y otro Ctrl+Z lo quita ($n1, $n2, $n3)"
+  # 8. Texto: las letras escriben (la L no cambia al láser).
+  Pulsa 0x58  # X: texto
+  Arrastra @(,@(800, $cy))
+  foreach ($k in 0x48, 0x4F, 0x4C, 0x41) { Pulsa $k }
+  Start-Sleep -Milliseconds 200
+  $nt = & $zona
+  Pulsa 0x1B  # Esc: termina el texto, sigue en modo dibujo
+  Start-Sleep -Milliseconds 200
+  Comprueba ($nt -gt 150 -and (& $zona) -gt 150 -and [W]::ClassAt($cx, $cy) -eq "PizarraLienzo") "Escribir texto ($nt píxeles); Esc lo termina sin salir del modo dibujo"
+  Memoria "el texto"
+  # 9. Borrador.
+  Pulsa 0x45  # E
+  $pts = @(); for ($i = 0; $i -le 30; $i++) { $pts += ,@((780 + $i * 8), $cy) }
+  Arrastra $pts
+  $nb = & $zona
+  Pulsa 0x11, 0x5A
+  Comprueba ($nb -lt 30 -and (& $zona) -gt 150) "El borrador quita el texto y Ctrl+Z lo devuelve ($nb)"
+  Pulsa 0x11, 0x12, 0x42
+  Pulsa 0x31
+  Pulsa 0x1B  # al ratón
+  Start-Sleep -Milliseconds 300
+  # 10. Foco en modo ratón: sigue al cursor y los clics llegan a la ventana de debajo.
+  $fondo = [Fondo]::Abre($cx - 500, $cy - 250, 1000, 500)
+  Start-Sleep -Milliseconds 500
+  $ax = $cx - 300; $bx = $cx + 300
+  [W]::SetCursorPos($ax - 20, $cy) | Out-Null; [W]::Move($ax, $cy); Start-Sleep -Milliseconds 100
+  $l0 = [W]::Lum($bx, $cy)
+  Pulsa 0x11, 0x12, 0x46
+  Start-Sleep -Milliseconds 400
+  $la = [W]::Lum($ax, $cy); $lb = [W]::Lum($bx, $cy)
+  Comprueba ($l0 -gt 180 -and $la -gt 180 -and $lb -lt 110) "Ctrl+Alt+F: el foco oscurece fuera y no en el cursor (dentro $la, fuera $lb)"
+  $clase = [W]::ClassAt($ax, $cy)
+  Comprueba ($clase -like "WindowsForms*") "Con el foco, debajo del cursor está la ventana de debajo ($clase)"
+  if ($clase -like "WindowsForms*") { $c0 = [Fondo]::Clics; [W]::Down(); [W]::Up(); Start-Sleep -Milliseconds 200
+    Comprueba ([Fondo]::Clics -eq $c0 + 1) "Con el foco, el clic llega a la ventana de debajo" }
+  for ($i = 1; $i -le 20; $i++) { [W]::Move([int]($ax + ($bx - $ax) * $i / 20), $cy); Start-Sleep -Milliseconds 10 }
+  Start-Sleep -Milliseconds 300
+  $la = [W]::Lum($ax, $cy); $lb = [W]::Lum($bx, $cy)
+  Comprueba ($lb -gt 180 -and $la -lt 110) "El foco sigue al cursor en modo ratón (nuevo $lb, antiguo $la)"
+  Pulsa 0x11, 0x12, 0x46
+  Start-Sleep -Milliseconds 300
+  Comprueba ([W]::Lum($ax, $cy) -gt 180) "Ctrl+Alt+F otra vez quita el foco"
+  $fondo.Cierra(); $fondo = $null
+  Memoria "el foco"
+  # 11. Copiar el monitor.
+  [W]::SetCursorPos($cx, $cy) | Out-Null
+  Pulsa 0x11, 0x12, 0x44
+  Start-Sleep -Milliseconds 400
+  $pts = @(); for ($i = 0; $i -le 30; $i++) { $pts += ,@((780 + $i * 10), $cy) }
+  Arrastra $pts
+  Pulsa 0x11, 0x43  # Ctrl+C
+  Start-Sleep -Milliseconds 400
+  # Se lee el PNG (lo que usan Discord y los navegadores); el mapa de bits lo haría la app solo si alguien lo pide.
+  $png = [System.Windows.Forms.Clipboard]::GetData("PNG")
+  $img = if ($png) { [System.Drawing.Image]::FromStream($png) } else { $null }
+  Comprueba ($img -and $img.Width -ge 1000) ("Ctrl+C deja la pantalla en el portapapeles como PNG ({0}x{1})" -f $img.Width, $img.Height)
+  Comprueba ([System.Windows.Forms.Clipboard]::ContainsImage()) "También se ofrece como mapa de bits"
+  if ($img) { $img.Dispose() }
+  Pulsa 0x11, 0x12, 0x42
+  Pulsa 0x1B
+  Memoria "copiar"
   Start-Sleep -Seconds 2
   $app.Refresh(); $mb = $app.PrivateMemorySize64 / 1MB; $cpu0 = $app.TotalProcessorTime.TotalMilliseconds
   Start-Sleep -Seconds 3
   $app.Refresh(); $cpu = $app.TotalProcessorTime.TotalMilliseconds - $cpu0
-  Comprueba ($mb -lt 60) ("Memoria privada en reposo tras usarla: {0:N1} MB" -f $mb)
+  Comprueba ($mb -lt 60) ("Memoria privada en reposo tras usarla (con foco y copiar): {0:N1} MB" -f $mb)
   Comprueba ($cpu -lt 30) ("CPU en reposo: {0:N0} ms en 3 s" -f $cpu)
 } catch { $mal++; "[ABORTADO] $_" }
 finally {
   Suelta
+  if ($fondo) { $fondo.Cierra() }
   [W]::SetCursorPos($antes.X, $antes.Y) | Out-Null
   if ($app -and !$app.HasExited) { Stop-Process -Id $app.Id }
+  Start-Sleep -Milliseconds 300
+  if (Test-Path $copiaAjustes) { Copy-Item $copiaAjustes $ajustes -Force; Remove-Item $copiaAjustes }
+  if ($textoUsuario) { Set-Clipboard -Value $textoUsuario } else { [System.Windows.Forms.Clipboard]::Clear() }
 }
 "$ok correctas, $mal fallos"
 if ($mal) { exit 1 }

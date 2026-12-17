@@ -55,7 +55,7 @@ void DesktopCapture::Release() {
     have_ = false;
 }
 
-bool DesktopCapture::Grab(DWORD ms, const std::function<void()>& pump) {
+bool DesktopCapture::Grab(DWORD ms, const std::function<void()>& pump, const std::function<void()>& onFrame) {
     if (!dup_ && !Init(monitor_)) return false;
     ULONGLONG end = GetTickCount64() + ms;
     bool got = false;
@@ -85,6 +85,7 @@ bool DesktopCapture::Grab(DWORD ms, const std::function<void()>& pump) {
                         memcpy(&px_[(size_t)y * w_], (BYTE*)mp.pData + (size_t)y * mp.RowPitch, (size_t)w_ * 4);
                     ctx_->Unmap(staging_.get(), 0);
                     have_ = got = true;
+                    if (onFrame) onFrame();
                 }
             }
         }

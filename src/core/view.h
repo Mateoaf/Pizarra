@@ -21,6 +21,14 @@ struct ZoomView {
 // La vista sigue al cursor: el punto de la imagen bajo el cursor es el que está en esa misma posición de la
 // pantalla sin ampliar. Así, llevar el cursor a un borde enseña ese borde de la imagen.
 ZoomView FollowCursor(Pt cursor, float zoom, float w, float h);
+// Lo mismo sin saltos, a partir de la vista anterior: lo que se aparte de FollowCursor (por haber dibujado con la
+// vista quieta o por ampliar con la rueda) se reduce a medida que el cursor avanza hacia un borde y desaparece al
+// llegar a él, así que los bordes siempre se pueden ver.
+ZoomView FollowCursorFrom(const ZoomView& prev, Pt prevCursor, Pt cursor, float w, float h);
+// Cambia la ampliación sin mover el punto de la imagen que está bajo el cursor (dentro de los límites).
+ZoomView ZoomAt(const ZoomView& v, Pt cursor, float zoom, float w, float h);
+// Recorta el desplazamiento para que la imagen cubra siempre la pantalla entera.
+ZoomView ClampView(ZoomView v, float w, float h);
 // Siguiente ampliación al girar la rueda (pasos de 1,25, entre 1 y 4; cerca de 1 se queda en 1).
 float StepZoom(float zoom, int steps);
 // Centro de una escala que lleva la vista `from` a la vista sin ampliar (para la animación de salida):

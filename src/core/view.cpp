@@ -24,6 +24,38 @@ ZoomView FollowCursor(Pt cursor, float zoom, float w, float h) {
     return v;
 }
 
+ZoomView ClampView(ZoomView v, float w, float h) {
+    v.zoom = std::clamp(v.zoom, kZoomMin, kZoomMax);
+    v.offset.x = std::clamp(v.offset.x, 0.f, w - w / v.zoom);
+    v.offset.y = std::clamp(v.offset.y, 0.f, h - h / v.zoom);
+    return v;
+}
+
+static float FollowAxis(float o, float c0, float c1, float size, float zoom) {
+    c0 = std::clamp(c0, 0.f, size);
+    c1 = std::clamp(c1, 0.f, size);
+    float k = 1 - 1 / zoom;
+    float e = o - c0 * k;  // desajuste respecto a seguir el cursor
+    if (c1 > c0) e *= size - c0 > 0 ? (size - c1) / (size - c0) : 0;
+    else if (c1 < c0) e *= c0 > 0 ? c1 / c0 : 0;
+    return c1 * k + e;
+}
+
+ZoomView FollowCursorFrom(const ZoomView& prev, Pt prevCursor, Pt cursor, float w, float h) {
+    ZoomView v = prev;
+    v.offset.x = FollowAxis(prev.offset.x, prevCursor.x, cursor.x, w, prev.zoom);
+    v.offset.y = FollowAxis(prev.offset.y, prevCursor.y, cursor.y, h, prev.zoom);
+    return ClampView(v, w, h);
+}
+
+ZoomView ZoomAt(const ZoomView& v, Pt cursor, float zoom, float w, float h) {
+    Pt under = v.ToImage(cursor);
+    ZoomView n;
+    n.zoom = std::clamp(zoom, kZoomMin, kZoomMax);
+    n.offset = under - cursor * (1 / n.zoom);
+    return ClampView(n, w, h);
+}
+
 float StepZoom(float zoom, int steps) {
     float z = zoom * std::pow(kZoomStep, (float)steps);
     if (z < 1.1f) z = 1;

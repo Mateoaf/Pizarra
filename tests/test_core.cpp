@@ -587,6 +587,31 @@ static void Zoom() {
     Pt back = ctr + (zoomed - ctr) * (1 / v.zoom);
     NEAR(back.x, img.x); NEAR(back.y, img.y);
     CHECK(!ScaleCenterToIdentity(FollowCursor({5, 5}, 1, 10, 10), &ctr));
+    // Seguir sin saltos: sin desajuste es igual que FollowCursor.
+    ZoomView f0 = FollowCursor({400, 300}, 2, 1920, 1200);
+    ZoomView f1 = FollowCursorFrom(f0, {400, 300}, {700, 500}, 1920, 1200);
+    ZoomView ref = FollowCursor({700, 500}, 2, 1920, 1200);
+    NEAR(f1.offset.x, ref.offset.x); NEAR(f1.offset.y, ref.offset.y);
+    // Con desajuste (la vista se quedó quieta mientras se dibujaba): no salta...
+    ZoomView held = f0;  // el cursor se fue a 900 dibujando
+    ZoomView g1 = FollowCursorFrom(held, {900, 300}, {901, 300}, 1920, 1200);
+    CHECK(std::fabs(g1.offset.x - held.offset.x) < 1);
+    // ...y al llegar al borde se ve el borde.
+    ZoomView g2 = FollowCursorFrom(g1, {901, 300}, {1920, 300}, 1920, 1200);
+    NEAR(g2.offset.x, 960);
+    ZoomView g3 = FollowCursorFrom(held, {900, 300}, {0, 300}, 1920, 1200);
+    NEAR(g3.offset.x, 0);
+    // Cambiar la ampliación con la rueda deja quieto el punto bajo el cursor.
+    ZoomView z1 = ZoomAt(f0, {400, 300}, 2.5f, 1920, 1200);
+    Pt u0 = f0.ToImage({400, 300}), u1 = z1.ToImage({400, 300});
+    NEAR(u0.x, u1.x); NEAR(u0.y, u1.y);
+    NEAR(z1.zoom, 2.5f);
+    ZoomView z2 = ZoomAt(z1, {400, 300}, 1, 1920, 1200);  // a 1: sin desplazamiento
+    NEAR(z2.offset.x, 0); NEAR(z2.offset.y, 0);
+    ZoomView z3 = ZoomAt(FollowCursor({1900, 1190}, 4, 1920, 1200), {1900, 1190}, 2, 1920, 1200);
+    CHECK(z3.offset.x <= 960 + 1e-3f && z3.offset.y <= 600 + 1e-3f);  // dentro de los límites
+    ZoomView cl = ClampView(ZoomView{2, {-50, 5000}}, 1920, 1200);
+    NEAR(cl.offset.x, 0); NEAR(cl.offset.y, 600);
     // Reloj.
     CHECK(FormatClock(0) == L"0:00");
     CHECK(FormatClock(65) == L"1:05");

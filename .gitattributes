@@ -1,0 +1,5 @@
+# Los mismos bytes en todos los equipos. Si no, el exe cambia según cómo saque Git los archivos: el manifiesto
+# de la app va dentro del ejecutable tal cual, y GitHub Actions (Windows) los sacaría con CRLF.
+* text=auto eol=lf
+*.ico binary
+*.png binary

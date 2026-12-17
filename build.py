@@ -7,6 +7,7 @@
     .venv\\Scripts\\python build.py dist      compila la versión para repartir: dist\\Pizarra.exe, su huella SHA-256
                                             y los manifiestos de winget (dist\\winget)
     .venv\\Scripts\\python build.py huella    rehace la huella y los manifiestos de un dist\\Pizarra.exe ya firmado
+    .venv\\Scripts\\python build.py icono     rehace src\\app\\app.ico (solo si cambia el dibujo)
 
 El repositorio público sale de la variable PIZARRA_REPO («usuario/nombre»); por defecto, el de REPOSITORIO.
 """
@@ -189,11 +190,9 @@ def generar_icono(ruta):
 def compilar_app():
     rc, res = os.path.join(RAIZ, "src", "app", "app.rc"), os.path.join(SALIDA, "app.res")
     os.makedirs(SALIDA, exist_ok=True)
-    icono = os.path.join(SALIDA, "app.ico")
-    if not os.path.exists(icono) or os.path.getmtime(icono) < os.path.getmtime(__file__):
-        generar_icono(icono)
-    subprocess.run(ZIG + ["rc", "/:auto-includes", "gnu", "/c65001", "/i", SALIDA, rc, res], check=True,
-                   cwd=os.path.dirname(rc))
+    # El icono (src/app/app.ico) se guarda hecho: generarlo en cada compilación daba bytes distintos según la
+    # versión de Python, porque el PNG de 256 lo comprime zlib. Se rehace a propósito con «build.py icono».
+    subprocess.run(ZIG + ["rc", "/:auto-includes", "gnu", "/c65001", rc, res], check=True, cwd=os.path.dirname(rc))
     objs = compilar(fuentes("src/core", "src/app"), ["-municode"])
     exe = os.path.join(SALIDA, "Pizarra.exe")
     enlazar(objs + [res], exe, ["-municode", "-Wl,--subsystem,windows", *BIBLIOTECAS])
@@ -421,6 +420,9 @@ def main():
         distribuir()
     elif orden == "huella":
         huella_y_manifiestos()
+    elif orden == "icono":
+        generar_icono(os.path.join(RAIZ, "src", "app", "app.ico"))
+        print("src\\app\\app.ico rehecho: guárdalo en un commit.")
     else:
         sys.exit(__doc__)
 

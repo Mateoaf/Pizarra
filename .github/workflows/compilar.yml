@@ -41,6 +41,12 @@ jobs:
       - name: Compilar la versión para repartir
         run: python build.py dist
 
+      # A la vista de todos, sin iniciar sesión: quien compile el mismo commit debe obtener la misma huella.
+      - name: Huella del exe sin firmar
+        shell: bash
+        run: |
+          echo "Huella SHA-256 de \`Pizarra.exe\` sin firmar: \`$(cut -d' ' -f1 dist/Pizarra.exe.sha256)\`" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Subir el exe sin firmar
         id: sin-firmar
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
@@ -70,6 +76,7 @@ jobs:
           "Firma: $($firma.Status), $($firma.SignerCertificate.Subject)"
           if ($firma.Status -ne 'Valid') { throw "La firma no es válida: $($firma.StatusMessage)" }
           python build.py huella
+          "Huella SHA-256 de ``Pizarra.exe`` firmado: ``$((Get-Content dist/Pizarra.exe.sha256).Split(' ')[0])``" >> $env:GITHUB_STEP_SUMMARY
 
       - name: Subir el exe y su huella
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2

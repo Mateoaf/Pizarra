@@ -1,6 +1,6 @@
 #include <windows.h>
 CREATEPROCESS_MANIFEST_RESOURCE_ID RT_MANIFEST "app.manifest"
-// Icono del ejecutable en el Explorador: lo genera build.py en build\app.ico con el mismo dibujo que el de la bandeja.
+// Icono del ejecutable en el Explorador: el mismo dibujo que el de la bandeja, hecho una vez con «build.py icono».
 1 ICON "app.ico"
 
 VS_VERSION_INFO VERSIONINFO

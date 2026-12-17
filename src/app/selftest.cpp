@@ -1206,9 +1206,6 @@ int RunSelfTest(const std::wstring& reportPath) {
               "Y la esquina contraria, la contraria", "(%d, %d) a %.2fx", mx - mr.left, my - mr.top, mz);
         MoveMouse(center);
         Pump(200);
-        size_t strokes0 = g_app.Scene().Strokes().size();
-        drag(Seg({cx - 100, cy + 200}, {cx + 100, cy + 200}));
-        Check(g_app.Scene().Strokes().size() == strokes0 && g_app.LiveZooming(), "En el zoom en vivo un clic no dibuja");
         g_app.Key('Z');  // las teclas de herramienta no hacen nada
         Check(g_app.LiveZooming(), "Las teclas de la pizarra no cierran el zoom en vivo");
         g_app.Key(VK_ESCAPE);
@@ -1220,6 +1217,57 @@ int RunSelfTest(const std::wstring& reportPath) {
         Check(g_app.Drawing() == wasDrawing && ActiveTimers() == 0 && (wasDrawing || g_app.CanvasCount() == 0),
               "Tras el zoom en vivo no queda temporizador ni lienzo, y se vuelve al modo de antes", "%d temporizadores, %d lienzos",
               ActiveTimers(), g_app.CanvasCount());
+
+        // Un clic congela la pantalla tal como se ve (la captura sale ya ampliada) y empieza el trazo: sin saltos.
+        g_app.SetTool(core::Tool::Pen, false);
+        g_app.SetColor(0, false);
+        g_app.ToggleZoom();
+        Pump(450);
+        core::ZoomView lv = g_app.LiveView();
+        size_t screenStrokes = g_app.Scene().Strokes().size();
+        long cf = 0, cbad = 0;
+        std::string seen;  // qué se ve en cada fotograma: 1, 2 o 4 aumentos (por dónde sale la marca)
+        bool clicked = false;
+        cv = canvas();
+        cap.Grab(
+            400,
+            [&] {
+                if (!clicked && cv) {
+                    clicked = true;
+                    g_app.PointerDown(cv, {cx, cy});
+                }
+                PumpNow();
+            },
+            [&] {
+                ++cf;
+                bool m1 = markAt(cx - 100, cy), m2 = markAt(cx - 200, cy), m4 = markAt(cx - 400, cy);
+                cbad += !(m2 && !m1 && !m4);
+                seen += m2 && !m1 && !m4 ? '2' : m1 && !m2 ? '1' : m4 && !m2 ? '4' : '?';
+            });
+        for (int i = 1; i <= 10 && cv; ++i) {
+            g_app.PointerMove(cv, {{cx + i * 10.f, cy}});
+            PumpNow();
+        }
+        if (cv) g_app.PointerUp(cv);
+        bool magAfter = MagnifierTransform(&mz, &mx, &my);
+        grab();
+        Check(g_app.Zooming() && !g_app.LiveZooming() && std::fabs(g_app.View().zoom - 1) < 0.001f &&
+                  markAt(cx - 200, cy) && !markAt(cx - 100, cy),
+              "Un clic en el zoom en vivo congela lo que se ve, a la misma ampliación", "vista %.2fx; en vivo %.2fx",
+              g_app.View().zoom, lv.zoom);
+        Check(!magAfter, "Al congelar se quita la lupa de Windows");
+        Check(clicked && cf >= 2 && cbad == 0, "Al congelar no salta nada: la pantalla se ve igual en todos los fotogramas",
+              "%ld fotogramas, %ld distintos: %s", cf, cbad, seen.c_str());
+        Check(g_app.FrozenScene().Strokes().size() == 1 && g_app.Scene().Strokes().size() == screenStrokes &&
+                  Near(px(cx + 50, cy), 0xFFFFD60A, 30),
+              "Y el clic empieza el trazo, en el historial del zoom", "%s", Hex(px(cx + 50, cy)));
+        // Al salir, la imagen se encoge hasta su sitio y debajo queda la pantalla de verdad.
+        g_app.Key(VK_ESCAPE);
+        Pump(400);
+        grab();
+        Check(!g_app.Zooming() && g_app.Drawing() == wasDrawing && ActiveTimers() == 0 && markAt(cx - 100, cy) &&
+                  !markAt(cx - 200, cy) && Near(px(cx + 50, cy), kGray, 12),
+              "Esc sale del zoom congelado, la pantalla vuelve a su sitio y al modo de antes del zoom en vivo");
         DestroyWindow(la);
 
         // Sobre una censura: ningún fotograma deja ver lo tapado, ni al entrar, ni al moverse, ni al salir.

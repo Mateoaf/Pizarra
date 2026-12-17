@@ -425,18 +425,25 @@ Medidos en este equipo: Windows 11, 1920×1200 a 60 Hz, gráfica Intel.
   Comprobado: una copia sacada con CRLF, el trabajo de aquí y GitHub Actions (compilación número 5) dan la misma huella, `417318BA…`.
 - **Publicar la release:** el usuario pulsó un botón que creó una versión nueva desde la etiqueta, sin archivos, en vez de publicar el borrador. Hubo que borrarla y publicar el borrador. Si se repite, explicar el botón exacto.
 
-### Zoom en vivo (paso 1, pendiente de probar en Discord)
+### Zoom en vivo (pasos 1 a 3; el usuario lo ha visto ampliado en Discord)
 
 - **Se recupera el zoom en vivo**, descartado en la fase 3, porque lo pide el usuario.
   - Usa la lupa de Windows (`MagSetFullscreenTransform`, cargada con `GetProcAddress`). Lo de debajo sigue moviéndose.
   - Windows amplía la pantalla entera, también el lienzo y la censura. Así se evita el bucle de capturarse a sí misma.
 - **`Ctrl+Alt+Z` y «Más» → «Zoom» abren el zoom en vivo.**
   - El zoom congelado sigue en `P` y luego `Ctrl+Alt+Z`, que con la pantalla congelada amplía esa imagen.
-  - En el paso 3, un clic dentro del zoom en vivo lo congelará para dibujar.
+  - Un clic dentro del zoom en vivo lo congela para dibujar (más abajo).
 - **La vista sigue siempre la posición real del cursor** (`core::FollowCursor`). Windows amplía también el cursor, así que, si la vista se apartara, el cursor podría quedar fuera de la zona visible.
-- **Dentro del zoom en vivo no se dibuja.**
-  - Un clic no hace nada, y las teclas de la pizarra tampoco. `Esc` sale.
+- **Dentro del zoom en vivo no se dibuja directamente.**
+  - Las teclas de la pizarra no hacen nada. `Esc` sale.
   - La rueda amplía de 1× a 4×, también con Ctrl.
+- **Un clic congela lo que se ve y empieza el trazo.**
+  - Con la lupa puesta, la captura de GDI sale ya ampliada, igual que la ve Discord. Comprobado aparte: un cuadro rojo sale al doble de tamaño.
+  - No se puede tener lo de debajo sin ampliar sin quitar antes la lupa, y quitarla antes se vería un instante a 1× en Discord. Así que se congela la pantalla ampliada tal cual, a 1×, y la lupa se quita en el mismo fotograma.
+  - La censura se lleva a las coordenadas de esa imagen ampliada antes de grabarla en ella.
+  - A cambio, una vez congelado no se puede llevar la vista fuera de la zona que se veía. La rueda sí amplía más.
+  - Al salir, la imagen se encoge con una animación hasta su sitio real (`frozenHome_`) y debajo queda la pantalla de verdad.
+  - Comprobado con la captura de Discord (Desktop Duplication): en todos los fotogramas del clic la pantalla se ve igual.
 - **Nunca se queda la pantalla ampliada.** La pantalla vuelve a 1×:
   - al salir con `Esc`, el atajo o «Más» → «Zoom»;
   - al salir del modo dibujo;
@@ -447,4 +454,7 @@ Medidos en este equipo: Windows 11, 1920×1200 a 60 Hz, gráfica Intel.
 
   Al salir, la lupa se suelta y la biblioteca se descarga.
 - **Si la Lupa de Windows está abierta** (ventana `MagUIClass`), no se amplía: las dos usan la misma ampliación. Se avisa al usuario.
+- **Memoria: unos 5–7 MB más tras el primer uso, y luego estable** (52 MB en reposo tras doce usos; 44,8 MB sin usarlo).
+  - Son bibliotecas de Windows que la lupa carga y que se quedan, entre ellas las de comprobar firmas (`wintrust`, `cryptnet`).
+  - Comprobado: ninguna conexión de red, ni con el zoom abierto ni después.
 - **Sin temporizadores en reposo.** Solo hay uno, durante la animación de entrada y de salida (0,2 s). La vista sigue al ratón con los mensajes del lienzo.

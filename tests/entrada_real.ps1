@@ -308,15 +308,22 @@ try {
   [W]::Wheel(-120); Start-Sleep -Milliseconds 200
   $l3 = [W]::Lupa()
   Comprueba ([Math]::Abs($l2 - 2.5) -lt 0.01 -and [Math]::Abs($l3 - 2) -lt 0.01) "La rueda amplía y desamplía la pantalla en vivo ($l3 -> $l2)"
+  $pts = @(); for ($i = 0; $i -le 10; $i++) { $pts += ,@(($cx - 50 + $i * 10), ($cy + 100)) }
+  Arrastra $pts
+  Start-Sleep -Milliseconds 200
+  $l5 = [W]::Lupa()
+  $yz = [W]::Yellow($cx - 120, $cy + 60, $cx + 120, $cy + 140)
+  Comprueba ([Math]::Abs($l5 - 1) -lt 0.01 -and $yz -gt 200) "Arrastrar en el zoom en vivo lo congela y dibuja encima (lupa $l5, $yz píxeles)"
   Pulsa 0x1B
   Start-Sleep -Milliseconds 400
   $l4 = [W]::Lupa()
-  Comprueba ([Math]::Abs($l4 - 1) -lt 0.01 -and [W]::ClassAt($cx, $cy) -ne "PizarraLienzo") "Esc devuelve la pantalla a 1x y vuelve al ratón ($l4)"
+  Comprueba ([Math]::Abs($l4 - 1) -lt 0.01 -and [W]::ClassAt($cx, $cy) -ne "PizarraLienzo") "Esc suelta el zoom, la pantalla queda a 1x y vuelve al ratón ($l4)"
   Memoria "el zoom en vivo"
   Pulsa 0x11, 0x12, 0x44
   Start-Sleep -Milliseconds 300
   Pulsa 0x50
   Start-Sleep -Milliseconds 300
+  [W]::SetCursorPos($cx, $cy) | Out-Null
   Pulsa 0x11, 0x12, 0x5A
   Start-Sleep -Milliseconds 500
   $z2 = & $caja

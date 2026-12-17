@@ -372,7 +372,8 @@ void App::ResumeInk() {
 
 void App::PointerDown(Canvas* c, Pt screenPt, float pressure) {
     if (!Drawing() || c->Surface() != drawSurface_ || drag_ != Drag::None) return;
-    if (lz_.on) return;  // en el zoom en vivo no se dibuja: lo que se ve no está donde se pulsa
+    // En el zoom en vivo, el clic congela la imagen tal como se ve y empieza a dibujar sobre ella.
+    if (lz_.on && !EnterSpace(Space::Frozen, true, true)) return;
     if (mirrorPick_) {  // ventana espejo: este clic elige la ventana y no dibuja
         RECT r = c->Rect();
         HWND h = WindowAt({r.left + (LONG)screenPt.x, r.top + (LONG)screenPt.y});
@@ -1579,7 +1580,6 @@ HCURSOR App::Cursor() {
     // En la prueba, un cursor invisible: si Windows lo pinta por software (por ejemplo, mientras se comparte la
     // pantalla), saldría en las capturas justo donde se miden los píxeles.
     if (selftest_) return TestCursor();
-    if (lz_.on) return LoadCursorW(nullptr, IDC_ARROW);  // en el zoom en vivo no se dibuja
     if (cropArmed_ || mirrorPick_) return LoadCursorW(nullptr, IDC_CROSS);
     switch (tool_) {
     case core::Tool::Text:

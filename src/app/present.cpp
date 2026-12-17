@@ -139,7 +139,7 @@ bool App::CaptureMonitor(const RECT& r, std::vector<uint32_t>* px) {
 
 // ---------------------------------------------------------------- espacios
 
-bool App::EnterSpace(Space sp, bool zoom) {
+bool App::EnterSpace(Space sp, bool zoom, bool fromLive) {
     if (drag_ != Drag::None) return false;
     POINT cur;
     GetCursorPos(&cur);
@@ -150,11 +150,12 @@ bool App::EnterSpace(Space sp, bool zoom) {
         if (Canvas* d = CanvasFor(dropSurface_)) d->DropBackdrop();
         dropSurface_ = -1;
     }
+    fromLive = fromLive && lz_.on && sp == Space::Frozen && zoom && !lz_.closing;
     // Del zoom en vivo a un espacio: la ampliación se quita y el espacio hereda si hay que volver al ratón.
+    // Al congelarlo, la lupa sigue puesta hasta que la imagen está lista.
     if (lz_.on) {
-        bool leaves = lz_.leavesDraw;
-        StopLiveZoom(false, false);
-        if (leaves) spaceLeavesDraw_ = true;
+        if (lz_.leavesDraw) spaceLeavesDraw_ = true;
+        if (!fromLive) StopLiveZoom(false, false);
     }
     // Cambiar de un espacio a otro conserva si al final hay que volver al ratón.
     bool enteredDraw = spaceLeavesDraw_;
@@ -181,10 +182,26 @@ bool App::EnterSpace(Space sp, bool zoom) {
         bool ok = shot.Grab(m->rect);
         // La tinta temporal ya está en la imagen; en la pantalla se retira (su reloj no sigue en otro espacio).
         DropTemporalInk();
+        // Con la lupa puesta, la captura sale ya ampliada (como la ve Discord): la censura se lleva a esa imagen.
+        core::ZoomView shotView = fromLive ? lz_.view : core::ZoomView{};
         std::vector<Stroke> censors;
         for (const Stroke& s : scene_.Strokes())
-            if (s.surface == m->surface && s.tool == core::Tool::Censor) censors.push_back(s);
+            if (s.surface == m->surface && s.tool == core::Tool::Censor) {
+                Stroke t = s;
+                for (Pt& p : t.pts) p = shotView.ToScreen(p);
+                t.width *= shotView.zoom;
+                t.border *= shotView.zoom;
+                censors.push_back(t);
+            }
         if (ok) ok = c->EnterSpace(0) && c->SetImage(shot.bits, shot.w, shot.h, censors);
+        if (!ok && fromLive) {
+            spaceLeavesDraw_ = false;  // se queda en el zoom en vivo, que ya sabe si hay que volver al ratón
+            c->LeaveSpace();
+            PrepareCapture(false);
+            g_gfx.Commit();
+            Notify(Tx(S::ZoomFailed), 3000);
+            return false;
+        }
         if (!ok) {
             c->LeaveSpace();
             PrepareCapture(false);
@@ -198,10 +215,20 @@ bool App::EnterSpace(Space sp, bool zoom) {
         zoomMode_ = zoom;
         spaceSurface_ = m->surface;
         view_ = {};
+        // Sitio real de la imagen: con la lupa, la zona [offset, offset + tamaño / zoom] del monitor.
+        frozenHome_ = {};
+        if (fromLive) frozenHome_ = {1 / shotView.zoom, Pt{} - shotView.offset * shotView.zoom};
         viewDirty_ = false;
         Pt local = c->ToLocal(cur);
         viewCursor_ = local;
-        if (zoom) {
+        if (fromLive) {
+            // La imagen ya ampliada, tal cual, y la lupa a 1x en el mismo fotograma: no se nota.
+            c->SetImageView(view_, nullptr, 0);
+            g_gfx.WaitFrame();
+            g_gfx.Commit();
+            ResetMagnifierNow();
+            StopLiveZoom(false, false);
+        } else if (zoom) {
             core::ZoomView from = view_;
             view_ = core::FollowCursor(local, core::kZoomStart, (float)w, (float)h);
             bool anim = !ReduceAnimations();
@@ -211,7 +238,7 @@ bool App::EnterSpace(Space sp, bool zoom) {
         }
         c->SetView(view_);
         PrepareCapture(false);
-        Log("%s (%dx%d)", zoom ? "Zoom congelado" : "Pantalla congelada", w, h);
+        Log("%s (%dx%d)", fromLive ? "Zoom en vivo congelado" : zoom ? "Zoom congelado" : "Pantalla congelada", w, h);
     } else {
         DropTemporalInk();
         if (!c->EnterSpace(page_)) {
@@ -281,7 +308,11 @@ void App::ExitSpace(bool animate) {
     viewDirty_ = false;
     Canvas* c = CanvasFor(spaceSurface_);
     bool was = space_ == Space::Frozen;
-    bool zoomed = was && zoomMode_ && view_.zoom > 1.001f;
+    core::ZoomView home = frozenHome_;
+    frozenHome_ = {};
+    bool zoomed = was && zoomMode_ &&
+                  (std::fabs(view_.zoom - home.zoom) > 1e-3f || std::fabs(view_.offset.x - home.offset.x) > 0.01f ||
+                   std::fabs(view_.offset.y - home.offset.y) > 0.01f);
     space_ = Space::Screen;
     zoomMode_ = false;
     if (c) {
@@ -289,7 +320,7 @@ void App::ExitSpace(bool animate) {
             // Los trazos del zoom se descartan ya; la imagen vuelve a su tamaño y luego se quita.
             core::ZoomView from = view_;
             c->LeaveSpace(true);
-            c->SetImageView({}, &from, kZoomOutSeconds);
+            c->SetImageView(home, &from, kZoomOutSeconds);
             dropSurface_ = spaceSurface_;
             StartTimer(hwnd_, kTimerAnim, (UINT)(kZoomOutSeconds * 1000) + 10);
         } else {

@@ -308,7 +308,8 @@ private:
     float SceneScale(Canvas* c) const;     // píxeles de escena por píxel de pantalla (1 / ampliación)
     core::Pt ToScene(Canvas* c, core::Pt screen) const;
     // present.cpp
-    bool EnterSpace(Space s, bool zoom);
+    // fromLive: congela el zoom en vivo con su misma vista (la imagen se toma antes de quitar la lupa).
+    bool EnterSpace(Space s, bool zoom, bool fromLive = false);
     void ExitSpace(bool animate);
     void DropTemporalInk();            // la tinta temporal del espacio activo se va ya
     void TrimGraphics();
@@ -358,6 +359,9 @@ private:
     bool spaceLeavesDraw_ = false;  // abrirlo entró en modo dibujo: cerrarlo vuelve al ratón
     bool zoomMode_ = false;
     core::ZoomView view_;
+    // Vista con la que la imagen congelada queda en su sitio real (a ella vuelve la salida animada). Es 1x, salvo al
+    // congelar el zoom en vivo: entonces la imagen es la pantalla ya ampliada y su sitio es la zona que se veía.
+    core::ZoomView frozenHome_;
     core::Pt viewCursor_;
     bool viewAnimating_ = false, viewDirty_ = false;
     int dropSurface_ = -1;          // lienzo que aún enseña la salida animada del zoom

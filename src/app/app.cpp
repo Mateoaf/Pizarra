@@ -147,6 +147,14 @@ int App::Run(const Options& opt) {
 }
 
 int App::Loop() {
+    // Tiempo de arranque: desde que Windows crea el proceso hasta que la app espera mensajes con la barra, la
+    // bandeja y los atajos ya puestos (lo mide tests\medidas.ps1; el objetivo es menos de 0,5 s).
+    FILETIME created, exited, kernel, user, now;
+    if (GetProcessTimes(GetCurrentProcess(), &created, &exited, &kernel, &user)) {
+        GetSystemTimePreciseAsFileTime(&now);
+        auto u64 = [](FILETIME f) { return ((unsigned long long)f.dwHighDateTime << 32) | f.dwLowDateTime; };
+        Log("Lista en %.0f ms", (u64(now) - u64(created)) / 10000.0);
+    }
     // Espera mensajes o cambios en la carpeta de ajustes, sin temporizadores.
     HANDLE change = FindFirstChangeNotificationW(AppDataDir().c_str(), FALSE, FILE_NOTIFY_CHANGE_LAST_WRITE);
     MSG msg;

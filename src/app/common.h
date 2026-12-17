@@ -9,6 +9,7 @@
 #include <windows.h>
 
 #include <string>
+#include <vector>
 
 // Coordenadas con signo de un LPARAM de ratón (como windowsx.h).
 #define GET_X_LPARAM_SAFE(l) ((int)(short)LOWORD(l))
@@ -56,8 +57,8 @@ double NowSeconds();  // reloj monótono
 void StartTimer(HWND h, UINT_PTR id, UINT ms);
 void StopTimer(HWND h, UINT_PTR id);
 int ActiveTimers();
-HCURSOR TestCursor();
-bool ReduceAnimations();  // opción de Windows «Mostrar animaciones» apagada  // cursor transparente para las pruebas de píxeles
+HCURSOR TestCursor();      // cursor transparente para las pruebas de píxeles
+bool ReduceAnimations();  // opción de Windows «Mostrar animaciones» apagada
 void ForgetTimers(HWND h);  // la ventana se destruye: sus temporizadores se van con ella
 
 // Contadores de trabajo gráfico, para medir el reposo.
@@ -65,5 +66,6 @@ struct Counters {
     long commits = 0;
     long draws = 0;        // pintados del lienzo
     long panelDraws = 0;   // pintados de la barra y demás paneles
+    std::vector<double>* liveMs = nullptr;  // si la prueba lo pide: ms de trabajo de cada pintado del trazo en curso
 };
 extern Counters g_counters;

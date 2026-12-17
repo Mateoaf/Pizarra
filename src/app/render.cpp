@@ -397,7 +397,62 @@ D2D1_RECT_F CaretRect(const Stroke& s, size_t caret) {
     return D2D1::RectF(s.pts[0].x + x - w / 2, s.pts[0].y + y, s.pts[0].x + x + w / 2, s.pts[0].y + y + h);
 }
 
-void DrawStroke(ID2D1DeviceContext* dc, const Stroke& s) {
+// Trazo en curso de lápiz o subrayador: solo los tramos que pasan cerca de la zona que se repinta, cada uno con
+// unos puntos de margen para que el suavizado y los extremos redondos caigan fuera de ella. Sin esto, cada fotograma
+// rehacía la geometría entera y el coste crecía con la longitud: un trazo largo daba tirones de hasta 0,1 s.
+// Todos los tramos van en una sola geometría: el borde de contraste se pinta entero antes que el cuerpo.
+Geo BuildNear(const Stroke& s, Box area, bool* partial) {
+    const size_t n = s.pts.size();
+    const float reach = MaxHalfWidth(s) + s.border + 2;
+    const Box a = Inflate(area, 2 * reach + 4);
+    std::vector<char> mark(n, 0);
+    for (size_t i = 0; i + 1 < n; ++i) {
+        Pt p = s.pts[i], q = s.pts[i + 1];
+        Box seg{std::min(p.x, q.x), std::min(p.y, q.y), std::max(p.x, q.x) + 0.01f, std::max(p.y, q.y) + 0.01f};
+        if (!Intersects(seg, a)) continue;
+        for (size_t k = i >= 3 ? i - 3 : 0; k <= std::min(n - 1, i + 4); ++k) mark[k] = 1;
+    }
+    size_t marked = 0;
+    for (char m : mark) marked += m;
+    *partial = marked < n;
+    if (!*partial) return Build(s);
+    Geo geo;
+    const bool pressure = HasPressure(s);
+    Com<ID2D1PathGeometry> g;
+    Com<ID2D1GeometrySink> sink;
+    if (FAILED(g_gfx.d2f->CreatePathGeometry(g.put())) || FAILED(g->Open(sink.put()))) return geo;
+    if (pressure) sink->SetFillMode(D2D1_FILL_MODE_WINDING);
+    for (size_t b = 0; b < n;) {
+        if (!mark[b]) {
+            ++b;
+            continue;
+        }
+        size_t e = b;
+        while (e + 1 < n && mark[e + 1]) ++e;
+        std::vector<Pt> run(s.pts.begin() + b, s.pts.begin() + e + 1);
+        if (pressure) {
+            std::vector<float> pr(s.pressure.begin() + b, s.pressure.begin() + e + 1);
+            std::vector<Pt> o = PressureOutline(run, pr, s.width);
+            if (o.size() >= 3) {
+                sink->BeginFigure(P(o[0]), D2D1_FIGURE_BEGIN_FILLED);
+                for (size_t i = 1; i < o.size(); ++i) sink->AddLine(P(o[i]));
+                sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+            }
+        } else {
+            sink->BeginFigure(P(run[0]), D2D1_FIGURE_BEGIN_HOLLOW);
+            if (run.size() == 1) sink->AddLine({run[0].x + 0.01f, run[0].y});
+            else
+                for (const Quad& q : SmoothPath(run)) sink->AddQuadraticBezier({P(q.ctrl), P(q.end)});
+            sink->EndFigure(D2D1_FIGURE_END_OPEN);
+        }
+        b = e + 1;
+    }
+    if (FAILED(sink->Close())) return geo;
+    (pressure ? geo.head : geo.body) = AsGeo(g);
+    return geo;
+}
+
+void DrawStroke(ID2D1DeviceContext* dc, const Stroke& s, const Box* area) {
     if (s.pts.empty()) return;
     EnsureResources(dc);
     if (s.tool == Tool::Censor) {
@@ -416,7 +471,10 @@ void DrawStroke(ID2D1DeviceContext* dc, const Stroke& s) {
         }
         g = &it->second;
     } else {
-        built = Build(s);  // trazo en curso: cambia en cada fotograma
+        // Trazo en curso: cambia en cada fotograma.
+        bool partial = false;
+        if (area && (s.tool == Tool::Pen || s.tool == Tool::Highlighter) && s.pts.size() > 16) built = BuildNear(s, *area, &partial);
+        else built = Build(s);
         g = &built;
     }
     switch (s.tool) {

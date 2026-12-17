@@ -2137,6 +2137,202 @@ int RunSelfTest(const std::wstring& reportPath) {
               "Alt+F4 en los ajustes cierra solo los ajustes");
     }
 
+    // 32. Estrés (punto 7 de PROMPT.md): con 500 trazos en pantalla, el trazo en curso sigue al ritmo del monitor.
+    // El trazo en curso solo repinta su final, y los terminados están en una textura: su número no debería notarse.
+    {
+        HWND gray = MakeBackground(mr);
+        Pump(100);
+        auto privateMb = [] {
+            PROCESS_MEMORY_COUNTERS_EX m{};
+            m.cb = sizeof m;
+            K32GetProcessMemoryInfo(GetCurrentProcess(), (PROCESS_MEMORY_COUNTERS*)&m, sizeof m);
+            return m.PrivateUsage / 1048576.0;
+        };
+        auto nowMs = [] {
+            LARGE_INTEGER t, f;
+            QueryPerformanceCounter(&t);
+            QueryPerformanceFrequency(&f);
+            return t.QuadPart * 1000.0 / f.QuadPart;
+        };
+        DWM_TIMING_INFO ti{};
+        ti.cbSize = sizeof ti;
+        DwmGetCompositionTimingInfo(nullptr, &ti);
+        LARGE_INTEGER qf;
+        QueryPerformanceFrequency(&qf);
+        const double period = ti.qpcRefreshPeriod ? ti.qpcRefreshPeriod * 1000.0 / qf.QuadPart : 1000.0 / 60;
+        Line("  monitor: %dx%d a %.1f Hz (%.2f ms por fotograma)", mw, mh, 1000 / period, period);
+        g_app.SetTool(core::Tool::Pen, false);
+        // Un trazo en curso de 2 s que cruza la pantalla, con un punto nuevo cada 4 ms (como un ratón rápido).
+        struct LiveStats {
+            double p50 = 0, p99 = 0, max = 0, fps = 0, finishMs = 0, undoMs = 0;
+            int slow = 0, renders = 0;
+            long differ = -1, inked = 0;  // píxeles distintos entre el trazo en curso y el terminado, y píxeles de tinta
+        };
+        auto liveRun = [&](float x0, float x1, float yc, float amp, double ms, bool compare = false) {
+            LiveStats r;
+            g_app.EnterDraw(hmon);
+            Pump(150);
+            Canvas* c = canvas();
+            if (!c) return r;
+            std::vector<double> live;
+            g_counters.liveMs = &live;
+            g_app.PointerDown(c, {x0, yc});
+            double start = nowMs(), elapsed = 0;
+            while ((elapsed = nowMs() - start) < ms) {
+                float u = (float)(elapsed / ms);
+                g_app.PointerMove(c, {{x0 + (x1 - x0) * u, yc + amp * std::sin(u * 18.f)}});
+                double until = nowMs() + 4;
+                while (nowMs() < until) PumpNow();
+            }
+            PumpNow();
+            g_counters.liveMs = nullptr;
+            // El trazo en curso se construye por tramos: tiene que verse igual que el terminado.
+            std::vector<uint32_t> during;
+            if (compare && grab(300)) {
+                during.resize((size_t)mw * mh);
+                for (int y = 0; y < mh; ++y)
+                    for (int x = 0; x < mw; ++x) during[(size_t)y * mw + x] = cap.Px(x, y);
+            }
+            double f0 = nowMs();
+            g_app.PointerUp(c);  // se suma a la textura de los terminados
+            r.finishMs = nowMs() - f0;
+            Pump(100);
+            if (!during.empty() && grab(300)) {
+                r.differ = 0;
+                for (int y = 0; y < mh; y += 2)
+                    for (int x = 0; x < mw; x += 2) {
+                        uint32_t a = during[(size_t)y * mw + x], b = cap.Px(x, y);
+                        r.inked += !Near(b, kGray, 12);
+                        r.differ += !Near(a, b, 40);
+                    }
+            }
+            double u0 = nowMs();
+            g_app.Undo();
+            r.undoMs = nowMs() - u0;
+            Pump(100);
+            g_app.LeaveDraw();
+            Pump(100);
+            std::sort(live.begin(), live.end());
+            auto pct = [&](double q) { return live.empty() ? 0.0 : live[std::min(live.size() - 1, (size_t)(q * live.size()))]; };
+            r.p50 = pct(0.5), r.p99 = pct(0.99), r.max = live.empty() ? 0 : live.back();
+            r.renders = (int)live.size();
+            r.fps = live.size() * 1000.0 / elapsed;
+            for (double v : live) r.slow += v > period / 2;
+            return r;
+        };
+        auto show = [&](const char* what, const LiveStats& r) {
+            Line("  %s: %d pintados (%.0f por segundo); trabajo por pintado: mediana %.2f ms, p99 %.2f, máx %.2f; %d de más de "
+                 "medio fotograma; soltar %.1f ms, deshacer %.1f ms",
+                 what, r.renders, r.fps, r.p50, r.p99, r.max, r.slow, r.finishMs, r.undoMs);
+        };
+        const float bigX0 = mw * 0.1f, bigX1 = mw * 0.9f, bigY = mh * 0.5f, bigAmp = mh * 0.3f;
+        LiveStats empty = liveRun(bigX0, bigX1, bigY, bigAmp, 2000, true);
+        show("sin trazos, trazo grande", empty);
+        Check(empty.inked > 1000 && empty.differ >= 0 && empty.differ < empty.inked / 100,
+              "El trazo en curso se ve igual que el terminado", "%ld de %ld píxeles de tinta distintos", empty.differ, empty.inked);
+        // Los 500 trazos, repartidos por todo el monitor.
+        double mem0 = privateMb();
+        uint32_t seed = 12345;
+        auto rnd = [&](float a, float b) {
+            seed = seed * 1664525u + 1013904223u;
+            return a + (b - a) * ((seed >> 8) / 16777216.f);
+        };
+        const uint32_t colors[] = {0xFFFFD60A, 0xFF00D8FF, 0xFF3DDC5A, 0xFFFF8A00, 0xFFFFFFFF, 0xFFFF3B30};
+        double t0 = nowMs();
+        size_t points = 0;
+        for (int i = 0; i < 500; ++i) {
+            float x = rnd(40, mw - 240.f), y = rnd(40, mh - 160.f);
+            uint32_t col = colors[i % 6];
+            int kind = i % 20;
+            core::Stroke st;
+            if (kind < 14) {  // lápiz: una onda de 60 a 150 puntos
+                std::vector<Pt> pts;
+                int n = (int)rnd(60, 150);
+                float amp = rnd(10, 50), len = rnd(80, 200), ph = rnd(0, 6.28f);
+                for (int k = 0; k < n; ++k) pts.push_back({x + len * k / n, y + amp * std::sin(ph + k * 0.15f)});
+                st = MakeStroke(core::Tool::Pen, pts, rnd(4, 14), 3, col);
+            } else if (kind < 16) {
+                st = MakeStroke(core::Tool::Highlighter, Seg({x, y}, {x + rnd(80, 200), y + rnd(-20, 20)}), 26, 0, col);
+            } else if (kind < 18) {
+                st = MakeStroke(core::Tool::Arrow, {{x, y}, {x + rnd(60, 200), y + rnd(-80, 80)}}, 8, 3, col);
+            } else if (kind == 18) {
+                st = MakeStroke(core::Tool::Rect, {{x, y}, {x + rnd(60, 200), y + rnd(40, 120)}}, 6, 3, col);
+            } else {
+                st = MakeStroke(core::Tool::Ellipse, {{x, y}, {x + rnd(60, 200), y + rnd(40, 120)}}, 6, 3, col);
+            }
+            points += st.pts.size();
+            g_app.AddStrokeForTest(surface, st);
+            if (i % 50 == 49) PumpNow();
+        }
+        Pump(300);
+        double addMs = nowMs() - t0;
+        double mem500 = privateMb();
+        Line("  500 trazos (%zu puntos) puestos en %.0f ms; memoria privada %.1f → %.1f MB", points, addMs, mem0, mem500);
+        Check(g_app.Scene().Strokes().size() == 500, "Hay 500 trazos en pantalla");
+        LiveStats full = liveRun(bigX0, bigX1, bigY, bigAmp, 2000);
+        show("con 500 trazos, trazo grande", full);
+        // Uno normal: rodear algo (un trazo corto, de 1 s, en una zona de 300 px).
+        LiveStats local = liveRun(mw * 0.45f, mw * 0.45f + 300, mh * 0.4f, 60, 1000);
+        show("con 500 trazos, trazo corto", local);
+        Pump(500);
+        Line("  memoria privada tras los trazos en curso: %.1f MB", privateMb());
+        Check(full.fps >= 0.9 * 1000 / period, "Con 500 trazos, el trazo en curso se pinta a la frecuencia del monitor",
+              "%.0f pintados por segundo a %.0f Hz", full.fps, 1000 / period);
+        Check(full.p99 < period / 2, "Con 500 trazos, pintar el trazo en curso cabe de sobra en un fotograma",
+              "p99 %.2f ms de %.2f (sin trazos: %.2f)", full.p99, period, empty.p99);
+        Check(local.finishMs < period && local.undoMs < period,
+              "Con 500 trazos, soltar y deshacer un trazo corto cabe en un fotograma", "%.1f y %.1f ms", local.finishMs, local.undoMs);
+        Check(full.finishMs < 100 && full.undoMs < 100,
+              "Con 500 trazos, soltar y deshacer un trazo que cruza la pantalla es instantáneo (< 0,1 s)", "%.1f y %.1f ms",
+              full.finishMs, full.undoMs);
+        g_app.ClearAll();
+        Pump(500);
+        double memAfter = privateMb();
+        Pump(3000);
+        Line("  memoria privada 3 s después de borrar: %.1f MB", privateMb());
+        Check(g_app.Scene().Strokes().empty(), "Borrar todo quita los 500 trazos");
+        Line("  memoria privada: %.1f MB sin trazos, %.1f con 500, %.1f tras borrarlos (se pueden deshacer)", mem0, mem500, memAfter);
+        Check(mem500 - mem0 < 60, "Los 500 trazos, que cubren toda la pantalla, caben en memoria", "+%.1f MB", mem500 - mem0);
+        g_app.Undo();  // vuelven, para repintarlos fuera de pantalla
+        Pump(200);
+        // Peor caso: repintarlo todo (tras perder la gráfica) en un lienzo de 2560×1600, fuera de pantalla.
+        {
+            Com<ID2D1DeviceContext> dc;
+            Com<ID2D1Bitmap1> target, probe;
+            const UINT W = 2560, H = 1600;
+            bool ok = SUCCEEDED(g_gfx.d2dev->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE, dc.put()));
+            D2D1_BITMAP_PROPERTIES1 tp = D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_TARGET,
+                                                                 D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+            D2D1_BITMAP_PROPERTIES1 pp = D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_CPU_READ | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
+                                                                 D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+            ok = ok && SUCCEEDED(dc->CreateBitmap({W, H}, nullptr, 0, tp, target.put())) &&
+                 SUCCEEDED(dc->CreateBitmap({1, 1}, nullptr, 0, pp, probe.put()));
+            double best = 1e9;
+            for (int run = 0; ok && run < 3; ++run) {
+                double r0 = nowMs();
+                dc->SetTarget(target.get());
+                dc->BeginDraw();
+                dc->Clear(D2D1::ColorF(0, 0, 0, 0));
+                dc->SetTransform(D2D1::Matrix3x2F::Scale((float)W / mw, (float)H / mh));
+                for (const core::Stroke& st : g_app.Scene().Strokes()) DrawStroke(dc.get(), st);
+                ok = SUCCEEDED(dc->EndDraw());
+                D2D1_POINT_2U at{0, 0};
+                D2D1_RECT_U one{W / 2, H / 2, W / 2 + 1, H / 2 + 1};
+                D2D1_MAPPED_RECT mapped;
+                ok = ok && SUCCEEDED(probe->CopyFromBitmap(&at, target.get(), &one)) &&
+                     SUCCEEDED(probe->Map(D2D1_MAP_OPTIONS_READ, &mapped));  // espera a que la gráfica acabe
+                if (ok) probe->Unmap();
+                best = std::min(best, nowMs() - r0);
+            }
+            Check(ok && best < 100, "Repintar los 500 trazos en 2560×1600 (solo tras perder la gráfica) tarda menos de 0,1 s",
+                  "%.0f ms", best);
+        }
+        g_app.ClearAll();
+        Pump(300);
+        DestroyWindow(gray);
+        Pump(200);
+    }
+
     // 10. Reposo: nada se pinta, ningún temporizador, CPU casi nula.
     DestroyWindow(back);
     cap.Release();  // la captura es de la prueba, no de la app

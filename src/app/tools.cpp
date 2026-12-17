@@ -685,15 +685,27 @@ void App::RenderLive() {
         size_t from = liveRendered_ > 3 ? liveRendered_ - 3 : 0;
         std::vector<Pt> tail(live_.pts.begin() + from, live_.pts.end());
         dirty = core::Inflate(core::Bounds(tail), core::MaxHalfWidth(live_) + live_.border + 2);
+        // En casillas de 64 px: la zona pintada del trazo en curso queda como unas pocas casillas y no como cientos
+        // de rectángulos sueltos, que hacían cada Commit más lento cuanto más largo era el trazo.
+        constexpr float kTile = 64;
+        dirty = {std::floor(dirty.l / kTile) * kTile, std::floor(dirty.t / kTile) * kTile, std::ceil(dirty.r / kTile) * kTile,
+                 std::ceil(dirty.b / kTile) * kTile};
     } else {
         dirty = core::Union(liveDrawn_, core::StrokeBounds(live_));
     }
     liveRendered_ = live_.pts.size();
     liveDrawn_ = core::Union(liveDrawn_, dirty);
     const Stroke& s = live_;
-    dragCanvas_->DrawLive(dirty, [&](ID2D1DeviceContext* dc) { DrawStroke(dc, s); });
+    LARGE_INTEGER t0, t1, f;
+    QueryPerformanceCounter(&t0);
+    dragCanvas_->DrawLive(dirty, [&](ID2D1DeviceContext* dc) { DrawStroke(dc, s, incremental ? &dirty : nullptr); });
     g_gfx.Commit();
-    DwmFlush();  // como mucho un pintado por fotograma
+    if (g_counters.liveMs) {  // prueba de estrés: el trabajo, sin la espera al fotograma
+        QueryPerformanceCounter(&t1);
+        QueryPerformanceFrequency(&f);
+        g_counters.liveMs->push_back((t1.QuadPart - t0.QuadPart) * 1000.0 / f.QuadPart);
+    }
+    g_gfx.WaitFrame();  // como mucho un pintado por fotograma
 }
 
 void App::OnSmartTimer() {

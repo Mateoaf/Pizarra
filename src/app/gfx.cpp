@@ -2,6 +2,7 @@
 
 #include <d2d1_1helper.h>
 #include <dcompanimation.h>
+#include <dwmapi.h>
 
 #include <algorithm>
 
@@ -69,6 +70,16 @@ void Gfx::Trim() {
     }
     Com<IDXGIDevice3> d3;
     if (SUCCEEDED(d3d.as(d3))) d3->Trim();
+}
+
+void Gfx::WaitFrame() {
+    using WaitFn = DWORD(WINAPI*)(UINT, const HANDLE*, DWORD);
+    static WaitFn wait = [] {  // Windows 11; dcomp.dll ya está cargada
+        HMODULE m = GetModuleHandleW(L"dcomp.dll");
+        return m ? (WaitFn)(void*)GetProcAddress(m, "DCompositionWaitForCompositorClock") : nullptr;
+    }();
+    if (wait) wait(0, nullptr, 100);
+    else DwmFlush();
 }
 
 void Gfx::Commit() {

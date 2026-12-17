@@ -6,7 +6,8 @@
 
 #include "core/scene.h"
 
-void DrawStroke(ID2D1DeviceContext* dc, const core::Stroke& s);
+// area: el trazo en curso solo se repinta en una zona pequeña; se construyen solo los tramos cercanos a ella.
+void DrawStroke(ID2D1DeviceContext* dc, const core::Stroke& s, const core::Box* area = nullptr);
 void KeepGeometryOf(const std::vector<core::Stroke>& strokes);  // libera la de los trazos que ya no están
 void ReleaseRenderResources();    // pérdida del dispositivo o salida
 uint32_t ContrastColor(uint32_t argb);

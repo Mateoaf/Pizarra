@@ -301,3 +301,36 @@ El 2026-12-17 el usuario dio la fase 0 por buena sin repetir la lista de comprob
   - las ventanas que el usuario cierra con su X (notas, espectador, espejo) siguen cerrándose solas;
   - en los ajustes, Alt+F4 (`SC_CLOSE`) cierra solo los ajustes, y Alt+F4 no se acepta como atajo.
 - **Pruebas:** en la integración, `WM_CLOSE` a un lienzo y a la barra (siguen vivos y avisan a la principal) y Alt+F4 en los ajustes. En `entrada_real.ps1`, `taskkill /PID` sin `/F` cierra la app real con código 0 y «Pizarra termina» en el registro.
+
+## Fase 5: prueba de estrés con 500 trazos
+
+- **Prueba nueva (integración, sección 32):**
+  - Pone 500 trazos que cubren todo el monitor: lápiz, subrayador, flechas, rectángulos y elipses, 38 719 puntos.
+  - Dibuja un trazo en curso de 2 s que cruza la pantalla y otro corto, de 1 s.
+  - Mide el trabajo de cada pintado y los pintados por segundo, y lo compara con la pantalla vacía.
+- **Hallazgo 1: `DwmFlush` no esperaba.** Volvía en 0 ms, y el trazo en curso se pintaba unas 170 veces por segundo en un monitor de 60 Hz.
+  - Ahora se espera al reloj del compositor con `DCompositionWaitForCompositorClock` (Windows 11, cargada con `GetProcAddress`). Si no existe, se usa `DwmFlush`.
+  - Resultado: un pintado por fotograma, 61 por segundo.
+- **Hallazgo 2: `Commit` se hacía cada vez más lento** cuanto más pantalla cubría el trazo en curso: hasta 84 ms, con tirones visibles. Pasaba igual sin ningún otro trazo; no tenía que ver con los 500.
+  - Causa probable: la zona pintada de la superficie virtual quedaba hecha de cientos de rectángulos sueltos de unos 24×50 px.
+  - Ahora la zona sucia del trazo en curso se redondea a casillas de 64 px.
+  - Resultado: p99 de 63 ms → 1,5 ms y máximo de 92 ms → 9 ms.
+- **Además, el trazo en curso solo construye los tramos cercanos a la zona que se repinta** (`BuildNear` en `render.cpp`), con margen para el suavizado y los extremos. Así el coste de cada pintado no crece con la longitud del trazo. La prueba compara la captura del trazo en curso con la del terminado: 0 píxeles distintos de unos 12 700.
+- **Resultados (1920×1200 a 60 Hz, gráfica Intel):**
+
+  | Medida | Resultado | Objetivo |
+  |---|---|---|
+  | Pintados por segundo con 500 trazos | 61 | 60 |
+  | Trabajo por pintado | mediana 0,8 ms, p99 1,5 ms | menos de medio fotograma |
+  | Soltar y deshacer un trazo corto | 5–7 ms | menos de un fotograma |
+  | Soltar y deshacer un trazo que cruza la pantalla | 18–21 ms | instantáneo (< 0,1 s) |
+  | Repintar los 500 trazos en 2560×1600 fuera de pantalla | 20 ms | < 0,1 s |
+
+  - Soltar y deshacer un trazo que cruza la pantalla redibuja su rectángulo con lo que hay debajo; pasa una vez, sin nada en movimiento.
+  - El repintado completo fuera de pantalla es el peor caso, tras perder la gráfica.
+- **No probado en un monitor de 2560×1600 de verdad** (no lo hay). El coste por fotograma no depende del tamaño del monitor, porque solo se repinta el final del trazo. El repintado completo a ese tamaño sí se ha medido.
+- **Memoria (en el proceso de la prueba, que además tiene su propia captura):**
+  - los 500 trazos suman 44 MB: cubren todo el monitor y viven en texturas;
+  - tras dibujar trazos grandes encima, el proceso se queda con unos 65 MB más, que no vuelven al borrar ni con `Trim`. No crecen con más trazos: es una reserva de la gráfica o de DirectComposition, no una fuga;
+  - repintar por casillas de 512 px no lo cambió y se descartó;
+  - en un uso normal (`entrada_real.ps1`), el reposo se queda en unos 53 MB.

@@ -22,6 +22,9 @@ struct Gfx {
     void Release();
     bool Lost() const;  // el dispositivo se ha perdido (controlador reiniciado, suspensión...)
     void Commit();
+    // Espera al siguiente fotograma del compositor (como mucho un pintado por fotograma). DwmFlush no siempre espera:
+    // en Windows 11 se usa el reloj del compositor.
+    void WaitFrame();
     void Trim();  // devuelve la memoria temporal del controlador (tras soltar la imagen congelada)
 };
 extern Gfx g_gfx;

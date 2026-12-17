@@ -17,6 +17,7 @@
 #include "app/notes.h"
 #include "app/render.h"
 #include "app/selftest.h"
+#include "app/settingswin.h"
 #include "app/text.h"
 #include "app/viewer.h"
 
@@ -28,6 +29,10 @@ bool g_deviceLostFlag() { return g_deviceLost; }
 
 // Amarillo, cian, verde, naranja, blanco y negro. Sin rojo fino: se emborrona al comprimir.
 const uint32_t kPalette[6] = {0xFFFFD60A, 0xFF00D8FF, 0xFF3DDC5A, 0xFFFF8A00, 0xFFFFFFFF, 0xFF111111};
+// Colores vivos y legibles a 720p sobre fondos claros y oscuros (con el borde de contraste).
+const uint32_t kPresetColors[18] = {0xFFFFD60A, 0xFFFFB300, 0xFFFF8A00, 0xFFFF3B30, 0xFFFF2D92, 0xFFBF5AF2,
+                                    0xFF7D7AFF, 0xFF0A84FF, 0xFF00D8FF, 0xFF30D5C8, 0xFF3DDC5A, 0xFFA6E22E,
+                                    0xFFFFFFFF, 0xFFC7C7CC, 0xFF8E8E93, 0xFF48484A, 0xFF111111, 0xFFA2845E};
 
 namespace {
 
@@ -125,6 +130,7 @@ int App::Run(const Options& opt) {
     monitors_.clear();
     if (bar_) bar_->DestroyAll();
     bar_.reset();
+    SettingsClosed();
     if (!selftest_) {
         NOTIFYICONDATAW nid{sizeof nid};
         nid.hWnd = hwnd_;
@@ -239,6 +245,7 @@ void App::RecoverDevice() {
     }
     if (focus) FollowFocus();
     if (mirror_) mirror_->Rebind();  // sus visuales eran del dispositivo anterior
+    if (settingsWin_ && !settingsWin_->RecreateGraphics()) settingsWin_.reset();
     RenderOverlay();
     g_gfx.Commit();
     if (!old.empty()) {
@@ -275,6 +282,19 @@ void App::LoadSettings() {
     lang_ = lang == "en" ? "en" : "es";
     SetLanguage(lang_ == "es");
     colorIndex_ = std::clamp(settings_.GetInt("color", 0), 0, 5);
+    // Paleta: «colores=#FFD60A,#00D8FF,...». Lo que falte o no se entienda, el de serie.
+    for (int i = 0; i < 6; ++i) palette_[i] = kPalette[i];
+    {
+        std::string list = settings_.Get("colores");
+        for (int i = 0, at = 0; i < 6 && at < (int)list.size(); ++i) {
+            size_t comma = list.find(',', at);
+            std::string item = list.substr(at, comma == std::string::npos ? std::string::npos : comma - at);
+            unsigned v = 0;
+            if (item.size() == 7 && item[0] == '#' && sscanf(item.c_str() + 1, "%6x", &v) == 1) palette_[i] = 0xFF000000 | v;
+            if (comma == std::string::npos) break;
+            at = (int)comma + 1;
+        }
+    }
     widthRef_ = std::clamp(settings_.GetInt("grosor", 4), 2, 16);
     tool_ = (core::Tool)std::clamp(settings_.GetInt("herramienta", 0), 0, (int)core::Tool::Count - 1);
     temporal_ = settings_.GetBool("tinta_temporal", false);
@@ -307,9 +327,17 @@ void App::LoadSettings() {
 }
 
 void App::SaveSettings() {
-    if (settingsPath_.empty()) return;
     settings_.SetInt("color", colorIndex_);
     settings_.SetInt("grosor", widthRef_);
+    {
+        std::string list;
+        for (int i = 0; i < 6; ++i) {
+            char c[16];
+            snprintf(c, sizeof c, "%s#%06X", i ? "," : "", palette_[i] & 0xFFFFFF);
+            list += c;
+        }
+        settings_.Set("colores", list);
+    }
     settings_.SetInt("herramienta", (int)tool_);
     settings_.SetBool("tinta_temporal", temporal_);
     settings_.SetBool("esquinas_redondeadas", rounded_);
@@ -330,10 +358,12 @@ void App::SaveSettings() {
     if (!settings_.Has("idioma")) settings_.Set("idioma", lang_);
     if (!settings_.Has("tinta_segundos")) settings_.SetDouble("tinta_segundos", 2.5);
     if (!settings_.Has("tinta_fundido")) settings_.SetDouble("tinta_fundido", 0.6);
+    if (settingsPath_.empty()) return;  // la prueba: solo en memoria
     std::string text =
         "# Ajustes de Pizarra. Se aplican al guardar este archivo.\n"
         "# Atajos: Ctrl, Alt o Win, más una letra, un dígito o F1..F24. Ejemplo: atajo_dibujar=Ctrl+Alt+D\n"
-        "# idioma=es o en. grosor=2..16 (píxeles a 720p). tinta_segundos: espera de la tinta temporal.\n" +
+        "# idioma=es o en. grosor=2..16 (píxeles a 720p). tinta_segundos: espera de la tinta temporal.\n"
+        "# colores: los seis de la paleta, #RRGGBB separados por comas. Todo se cambia también en Ajustes.\n" +
         settings_.Serialize();
     if (text == lastSettingsText_) return;
     if (WriteFileUtf8(settingsPath_, text)) lastSettingsText_ = text;
@@ -348,7 +378,8 @@ void App::ReloadSettingsIfChanged() {
 }
 
 void App::ApplySettings(bool warnHotkeys) {
-    RegisterHotkeys(warnHotkeys);
+    if (!hotkeysSuspended_) RegisterHotkeys(warnHotkeys);
+    if (settingsWin_) settingsWin_->Invalidate();
     UpdateRawInput();
     SetRawKeyboard(keysOn_);
     FollowHalo();
@@ -394,6 +425,125 @@ void App::OpenSettingsFile() {
     lastSettingsText_.clear();  // fuerza la escritura aunque no haya cambios
     SaveSettings();
     ShellExecuteW(nullptr, L"open", settingsPath_.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+}
+
+// ---------------------------------------------------------------- ventana de ajustes
+
+void App::OpenSettings() {
+    ReloadSettingsIfChanged();  // por si se ha tocado el archivo a mano
+    if (!settingsWin_) settingsWin_ = std::make_unique<SettingsWindow>();
+    if (!settingsWin_->Open()) {
+        settingsWin_.reset();
+        OpenSettingsFile();  // sin ventana, al menos el archivo
+    }
+}
+
+void App::SettingsClosed() {
+    if (!settingsWin_) return;
+    settingsWin_->Destroy();
+    settingsWin_.reset();
+    SuspendHotkeys(false);
+}
+
+bool App::SettingsVisible() const { return settingsWin_ && settingsWin_->Visible(); }
+
+// ---------------------------------------------------------------- cambios desde la ventana de ajustes
+
+void App::SetSpanish(bool es) {
+    lang_ = es ? "es" : "en";
+    settings_.Set("idioma", lang_);
+    SetLanguage(es);
+    SaveSettings();
+    if (bar_) bar_->Refresh();
+}
+
+void App::SetPaletteColor(int i, uint32_t argb) {
+    if (i < 0 || i >= 6) return;
+    palette_[i] = 0xFF000000 | argb;
+    SaveSettings();
+    UpdateCursor();  // el cursor lleva el color
+    if (bar_) bar_->Refresh();
+}
+
+void App::ResetPalette() {
+    for (int i = 0; i < 6; ++i) palette_[i] = kPalette[i];
+    SaveSettings();
+    UpdateCursor();
+    if (bar_) bar_->Refresh();
+}
+
+void App::SetInkTimes(double wait, double fade) {
+    wait = std::clamp(wait, 0.5, 60.0);
+    fade = std::clamp(fade, 0.0, 5.0);
+    ink_.Configure(wait, fade);
+    settings_.SetDouble("tinta_segundos", std::round(wait * 10) / 10);
+    settings_.SetDouble("tinta_fundido", std::round(fade * 10) / 10);
+    SaveSettings();
+}
+
+void App::SetCountdownMinutes(int m) {
+    countdownCustom_ = std::clamp(m, 1, 180);
+    settings_.SetInt("cuenta_atras_minutos", countdownCustom_);
+    SaveSettings();
+    if (bar_) bar_->Refresh();
+}
+
+namespace {
+// Carácter que escribe la combinación Ctrl+Alt (= AltGr en el teclado español) con esa tecla; 0 si ninguno.
+wchar_t AltGrChar(UINT vk) {
+    BYTE ks[256] = {};
+    ks[VK_CONTROL] = ks[VK_MENU] = ks[VK_LCONTROL] = ks[VK_RMENU] = 0x80;
+    HKL hkl = GetKeyboardLayout(0);
+    wchar_t buf[8] = {};
+    // Flag 4: no cambia el estado del teclado (las teclas muertas no se quedan esperando).
+    int n = ToUnicodeEx(vk, MapVirtualKeyExW(vk, MAPVK_VK_TO_VSC, hkl), ks, buf, 8, 4, hkl);
+    return n != 0 && buf[0] >= 32 ? buf[0] : 0;
+}
+}  // namespace
+
+HotkeyChange App::SetHotkey(HotkeyId id, const core::HotkeySpec& h, std::wstring* other) {
+    int i = (int)id;
+    core::HotkeySpec check;
+    if (i < 1 || i >= (int)HotkeyId::Count || !(h.ctrl || h.alt || h.win) || !core::ParseHotkey(core::FormatHotkey(h), &check))
+        return HotkeyChange::Invalid;
+    std::string text = core::FormatHotkey(h);
+    for (int j = 1; j < (int)HotkeyId::Count; ++j)
+        if (j != i && core::FormatHotkey(hotkeys_[j]) == text) {
+            if (other) *other = Tx((S)((int)S::SetKeyDraw + j - 1));
+            return HotkeyChange::Duplicate;
+        }
+    UINT vk = VirtualKey(h.key);
+    if (h.ctrl && h.alt && !h.win) {
+        if (wchar_t ch = AltGrChar(vk)) {
+            if (other) *other = std::wstring(1, ch);
+            return HotkeyChange::Types;
+        }
+    }
+    UnregisterHotKey(hwnd_, i);
+    UINT mods = MOD_NOREPEAT | (h.ctrl ? MOD_CONTROL : 0) | (h.alt ? MOD_ALT : 0) | (h.shift ? MOD_SHIFT : 0) |
+                (h.win ? MOD_WIN : 0);
+    if (!RegisterHotKey(hwnd_, i, mods, vk)) {
+        Log("Atajo nuevo para %s ocupado (%lu)", kHotkeyKey[i], GetLastError());
+        if (hotkeyOk_[i] && !hotkeysSuspended_) RegisterHotkeys(false);  // el anterior sigue
+        return HotkeyChange::Busy;
+    }
+    if (hotkeysSuspended_) UnregisterHotKey(hwnd_, i);  // se registran todos al acabar la captura
+    hotkeys_[i] = h;
+    hotkeyOk_[i] = true;
+    settings_.Set(kHotkeyKey[i], text);
+    SaveSettings();
+    if (bar_) bar_->Refresh();
+    return HotkeyChange::Ok;
+}
+
+void App::SuspendHotkeys(bool on) {
+    if (on == hotkeysSuspended_) return;
+    hotkeysSuspended_ = on;
+    if (on) {
+        for (int i = 1; i < (int)HotkeyId::Count; ++i) UnregisterHotKey(hwnd_, i);
+    } else {
+        RegisterHotkeys(false);
+    }
 }
 
 // ---------------------------------------------------------------- atajos globales
@@ -728,12 +878,17 @@ void App::AddTrayIcon() {
 }
 
 bool App::Autostart() const {
+    if (selftest_) return testAutostart_;
     wchar_t v[MAX_PATH * 2];
     DWORD size = sizeof v;
     return RegGetValueW(HKEY_CURRENT_USER, kRunKey, L"Pizarra", RRF_RT_REG_SZ, nullptr, v, &size) == ERROR_SUCCESS;
 }
 
 void App::SetAutostart(bool on) {
+    if (selftest_) {
+        testAutostart_ = on;
+        return;
+    }
     if (on) {
         wchar_t exe[MAX_PATH];
         GetModuleFileNameW(nullptr, exe, MAX_PATH);
@@ -763,7 +918,7 @@ void App::ShowTrayMenu() {
     switch (cmd) {
     case IdBar: ShowBar(!barShown); break;
     case IdAutostart: SetAutostart(!Autostart()); break;
-    case IdSettings: OpenSettingsFile(); break;
+    case IdSettings: OpenSettings(); break;
     case IdQuit: Quit(); break;
     }
 }
@@ -826,6 +981,7 @@ LRESULT App::HandleMessage(UINT m, WPARAM w, LPARAM l) {
         if (w == 1) NotesClosed();
         else if (w == 2) ViewerClosed();
         else if (w == 3) MirrorClosed();
+        else if (w == 4) SettingsClosed();
         return 0;
     case WM_INPUT:
         // Movimiento del ratón mientras el foco o el láser están puestos: se agrupa en un pintado por fotograma.

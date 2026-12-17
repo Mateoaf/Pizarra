@@ -1,4 +1,6 @@
 #include "app/selftest.h"
+#include "app/settingswin.h"
+#include "app/text.h"
 
 #include "app/common.h"
 
@@ -1944,6 +1946,165 @@ int RunSelfTest(const std::wstring& reportPath) {
         Pump(100);
         g_app.ClearAll();
         Pump(100);
+        DestroyWindow(gray);
+        Pump(200);
+    }
+
+    // 30. Ventana de ajustes: privada, cambia las cosas al momento y vuelve a registrar los atajos.
+    {
+        HWND gray = MakeBackground(mr);
+        MoveMouse({mr.left + (LONG)cx, mr.top + (LONG)cy});  // se abre en el monitor del cursor
+        Pump(100);
+        HWND fgBefore = GetForegroundWindow();
+        g_app.SuspendHotkeys(true);  // al soltarlos se registran, como en la app de verdad (la prueba no lo hace al empezar)
+        g_app.SuspendHotkeys(false);
+        g_app.OpenSettings();
+        Pump(200);
+        SettingsWindow* sw = g_app.GetSettingsWindow();
+        Check(sw && g_app.SettingsVisible(), "Se abre la ventana de ajustes");
+        Check(GetForegroundWindow() == fgBefore, "Abrir los ajustes no roba el foco");
+        if (sw) {
+            HWND h = sw->Hwnd();
+            DWORD aff = 0;
+            GetWindowDisplayAffinity(h, &aff);
+            Check(aff == WDA_EXCLUDEFROMCAPTURE, "Los ajustes están excluidos de la captura");
+            RECT wr;
+            GetWindowRect(h, &wr);
+            RECT wm = toMon(wr);
+            InflateRect(&wm, -6, -6);
+            grab();
+            double excl = notGray(wm);
+            SetWindowDisplayAffinity(h, WDA_NONE);
+            sw->Invalidate();
+            g_gfx.Commit();
+            Pump(150);
+            grab();
+            double ctrl = notGray(wm);
+            {  // para mirarla: build\ajustes.png
+                RECT r = toMon(wr);
+                int w = r.right - r.left, hh = r.bottom - r.top;
+                std::vector<uint32_t> shot((size_t)w * hh);
+                for (int y = 0; y < hh; ++y)
+                    for (int x = 0; x < w; ++x) shot[(size_t)y * w + x] = cap.Px(r.left + x, r.top + y) | 0xFF000000;
+                std::vector<uint8_t> png;
+                std::wstring dir = reportPath.substr(0, reportPath.find_last_of(L"\\/") + 1);
+                if (EncodePng(shot.data(), w, hh, &png)) WriteFileUtf8(dir + L"ajustes.png", std::string(png.begin(), png.end()));
+            }
+            SetWindowDisplayAffinity(h, WDA_EXCLUDEFROMCAPTURE);
+            Check(excl < 1, "Los ajustes no aparecen en la captura", "%.1f %%", excl);
+            Check(ctrl > 50, "Control: sin la exclusión, los ajustes sí aparecen", "%.1f %%", ctrl);
+            using K = SettingsWindow::Kind;
+            auto click = [&](K k, int i) {
+                POINT p = sw->ItemCenter(k, i);
+                SendMessageW(h, WM_MOUSEMOVE, 0, MAKELPARAM(p.x, p.y));
+                SendMessageW(h, WM_LBUTTONUP, 0, MAKELPARAM(p.x, p.y));
+                Pump(30);
+            };
+            // Opciones, aplicadas al momento.
+            bool rings = g_app.ClickRings();
+            click(K::Option, 0);
+            Check(g_app.ClickRings() != rings && g_app.SettingValue("resaltar_clics") == (rings ? "0" : "1"),
+                  "Marcar «Resaltar los clics» lo cambia y lo guarda", "%s", g_app.SettingValue("resaltar_clics").c_str());
+            click(K::Option, 0);
+            Check(g_app.ClickRings() == rings, "Desmarcarlo lo deja como estaba");
+            // Idioma.
+            click(K::Lang, 1);
+            Check(!g_app.Spanish() && wcscmp(Tx(S::SetTitle), L"Settings") == 0 && g_app.SettingValue("idioma") == "en",
+                  "Elegir English cambia el idioma al momento");
+            click(K::Lang, 0);
+            Check(g_app.Spanish() && wcscmp(Tx(S::SetTitle), L"Ajustes") == 0, "Y Español lo devuelve");
+            // Paleta: se elige un color y luego el nuevo.
+            click(K::Swatch, 2);
+            click(K::Preset, 3);
+            Check(sw->EditingColor() == 2 && g_app.Palette()[2] == kPresetColors[3] &&
+                      g_app.SettingValue("colores").find("#FF3B30") != std::string::npos,
+                  "Cambiar un color de la paleta", "%s", g_app.SettingValue("colores").c_str());
+            g_app.SetColor(2, false);
+            Check(g_app.Color() == kPresetColors[3], "El lápiz pinta con el color nuevo");
+            click(K::ResetColors, 0);
+            Check(g_app.Palette()[2] == kPalette[2], "«Los de serie» devuelve la paleta");
+            g_app.SetColor(0, false);
+            // Grosor, tinta temporal y cuenta atrás.
+            int w0 = g_app.WidthRef();
+            click(K::WidthPlus, 0);
+            Check(g_app.WidthRef() == w0 + 1, "El grosor sube con «+»");
+            click(K::WidthMinus, 0);
+            double wait0 = g_app.InkWait();
+            click(K::WaitPlus, 0);
+            Check(std::abs(g_app.InkWait() - (wait0 + 0.5)) < 1e-6 && g_app.SettingValue("tinta_segundos") != "",
+                  "La espera de la tinta temporal sube medio segundo", "%.1f s", g_app.InkWait());
+            click(K::WaitMinus, 0);
+            int min0 = g_app.CountdownMinutes();
+            click(K::ClockPlus, 0);
+            Check(g_app.CountdownMinutes() == min0 + 1, "Los minutos de la cuenta atrás suben");
+            click(K::ClockMinus, 0);
+            bool auto0 = g_app.Autostart();
+            click(K::Autostart, 0);
+            Check(g_app.Autostart() != auto0, "«Iniciar con Windows» se marca (en la prueba, sin tocar el registro)");
+            click(K::Autostart, 0);
+            // Atajos: capturar una combinación, y lo que se rechaza.
+            const HotkeyId laser = HotkeyId::Laser;
+            core::HotkeySpec cj;
+            core::ParseHotkey("Ctrl+Shift+J", &cj);
+            const std::string ctrlShiftJ = core::FormatHotkey(cj);
+            const std::string laser0 = core::FormatHotkey(g_app.Hotkey(laser));
+            click(K::Hotkey, (int)laser);
+            Check(sw->Capturing() == (int)laser, "Pulsar un atajo espera la combinación");
+            sw->CaptureKey('J', true, false, true, false);
+            std::string now = core::FormatHotkey(g_app.Hotkey(laser));
+            Check(now == ctrlShiftJ && g_app.HotkeyOk(laser) && g_app.SettingValue("atajo_laser") == now,
+                  "Ctrl+Mayús+J pasa a ser el atajo del láser", "%s", now.c_str());
+            // Está registrado de verdad: otra ventana ya no puede quedárselo, y el anterior queda libre.
+            HWND probe = CreateWindowExW(0, L"STATIC", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, nullptr, nullptr);
+            BOOL newFree = RegisterHotKey(probe, 0xB001, MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT, 'J');
+            if (newFree) UnregisterHotKey(probe, 0xB001);
+            BOOL oldFree = RegisterHotKey(probe, 0xB002, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'L');
+            if (oldFree) UnregisterHotKey(probe, 0xB002);
+            Check(!newFree && oldFree, "El atajo nuevo se registra y el viejo se suelta");
+            // Una combinación que ya es de otro atajo de Pizarra.
+            click(K::Hotkey, (int)laser);
+            sw->CaptureKey('D', true, true, false, false);
+            Check(core::FormatHotkey(g_app.Hotkey(laser)) == ctrlShiftJ && sw->Message().find(L"Modo dibujo") != std::wstring::npos,
+                  "No deja repetir la combinación de otro atajo");
+            // Una que tiene otro programa: «ocupado», y el anterior sigue funcionando.
+            BOOL taken = RegisterHotKey(probe, 0xB003, MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_NOREPEAT, VK_F9);
+            click(K::Hotkey, (int)laser);
+            sw->CaptureKey(VK_F9, true, true, true, false);
+            BOOL stillOurs = !RegisterHotKey(probe, 0xB004, MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT, 'J');
+            if (!stillOurs) UnregisterHotKey(probe, 0xB004);
+            Check(taken && core::FormatHotkey(g_app.Hotkey(laser)) == ctrlShiftJ && g_app.HotkeyOk(laser) && stillOurs &&
+                      sw->Message().find(Tx(S::SetBusy)) != std::wstring::npos,
+                  "Una combinación ocupada se rechaza con «ocupado» y el atajo anterior sigue");
+            if (taken) UnregisterHotKey(probe, 0xB003);
+            // Sin Ctrl/Alt/Win no vale; Esc cancela; mientras se captura, los atajos no saltan.
+            click(K::Hotkey, (int)laser);
+            BOOL drawFree = RegisterHotKey(probe, 0xB005, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'D');
+            if (drawFree) UnregisterHotKey(probe, 0xB005);
+            Check(drawFree, "Mientras se captura, los atajos globales se sueltan");
+            sw->CaptureKey('J', false, false, true, false);
+            Check(core::FormatHotkey(g_app.Hotkey(laser)) == ctrlShiftJ && sw->Message() == Tx(S::SetInvalid),
+                  "Mayús+J no vale como atajo");
+            click(K::Hotkey, (int)laser);
+            sw->CaptureKey(VK_ESCAPE, false, false, false, false);
+            drawFree = RegisterHotKey(probe, 0xB006, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'D');
+            if (drawFree) UnregisterHotKey(probe, 0xB006);
+            Check(sw->Capturing() == 0 && !drawFree, "Esc cancela y los atajos vuelven");
+            // En un teclado español, Ctrl+Alt+E es AltGr+E y escribe «€»: no se ofrece.
+            if (PRIMARYLANGID(LOWORD((UINT_PTR)GetKeyboardLayout(0))) == LANG_SPANISH) {
+                click(K::Hotkey, (int)laser);
+                sw->CaptureKey('E', true, true, false, false);
+                Check(core::FormatHotkey(g_app.Hotkey(laser)) == ctrlShiftJ && sw->Message().find(L"€") != std::wstring::npos,
+                      "No acepta una combinación que escribe un carácter (AltGr)");
+            }
+            core::HotkeySpec back;
+            core::ParseHotkey(laser0, &back);
+            Check(g_app.SetHotkey(laser, back, nullptr) == HotkeyChange::Ok, "Se devuelve el atajo del láser");
+            DestroyWindow(probe);
+            Check(GetForegroundWindow() != h, "Al acabar, el foco no se queda en los ajustes");
+            click(K::Close, 1);
+            Pump(100);
+            Check(!g_app.SettingsVisible() && !g_app.GetSettingsWindow(), "«Cerrar» cierra la ventana");
+        }
         DestroyWindow(gray);
         Pump(200);
     }

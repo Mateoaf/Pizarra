@@ -17,6 +17,7 @@ public:
     double Opacity(double now) const;      // 1 mientras espera; baja a 0 al fundirse
     double NextEventIn(double now) const;  // segundos hasta el siguiente cambio de fase; < 0 si no hay
     double FadeSeconds() const { return fade_; }
+    double HoldSeconds() const { return hold_; }
 
 private:
     double hold_ = 2.5, fade_ = 0.6;

@@ -23,6 +23,12 @@ enum class S {
     HintSave, HintOpen, HintPng,
     BoardPage, SessionSaved, SessionSaveFailed, SessionOpened, SessionSkipped, SessionOpenFailed, PngSaved,
     PngFailed, PrivateFailed, FileSession, FilePng, NotesTitle, NotesCue, ViewerTitle, ZoomFailed, MenuBackground, MenuPointer, MenuMirror, HintMirror, MirrorTitle, MirrorPick, MirrorNoWindow, MirrorOpened, MirrorMinimized, MirrorSourceGone, MenuShow, MenuClicks, MenuHalo, MenuKeys, HintClicks, HintHalo, HintKeys,
+    // ventana de ajustes (los ocho atajos, en el orden de HotkeyId)
+    SetTitle, SetGeneral, SetLanguage, SetShortcuts,
+    SetKeyDraw, SetKeyFocus, SetKeyHide, SetKeyClear, SetKeyZoom, SetKeyBoard, SetKeyNotes, SetKeyLaser,
+    SetPress, SetBusy, SetDuplicate, SetTypes, SetInvalid, SetChanged, SetDrawing, SetColors, SetColorHint, SetReset,
+    SetWidth, SetInkWait, SetInkFade, SetClock, SetOptions, SetOptClicks, SetOptHalo, SetOptKeys, SetOptFocusRect,
+    SetOptMono, SetOptTextBg, SetOptRounded, SetOpenFile, SetClose,
     Count
 };
 

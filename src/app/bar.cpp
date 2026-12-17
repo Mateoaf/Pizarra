@@ -570,7 +570,7 @@ LRESULT Menu::Proc(UINT m, WPARAM w, LPARAM l) {
         switch (c) {
         case Cmd::MenuHide: g_app.SetHidden(!g_app.Hidden()); break;
         case Cmd::MenuHideBar: g_app.ShowBar(false); break;
-        case Cmd::MenuSettings: g_app.OpenSettingsFile(); break;
+        case Cmd::MenuSettings: g_app.OpenSettings(); break;
         case Cmd::MenuQuit: g_app.Quit(); break;
         case Cmd::MenuZoom: g_app.ToggleZoom(); break;
         case Cmd::MenuFreeze: g_app.ToggleFreeze(); break;
@@ -847,7 +847,7 @@ void Bar::Paint(ID2D1DeviceContext* dc, float w, float h) {
             float cx = (it.r.left + it.r.right) / 2, cy = (it.r.top + it.r.bottom) / 2;
             if (i == g_app.ColorIndex()) dc->DrawEllipse(D2D1::Ellipse({cx, cy}, 10.5f, 10.5f), ui::Brush(dc, ui::kText), 2);
             else if (hover_ == it.cmd) dc->DrawEllipse(D2D1::Ellipse({cx, cy}, 10.5f, 10.5f), ui::Brush(dc, ui::kMuted), 1.5f);
-            Dot(dc, cx, cy, 7.5f, kPalette[i]);
+            Dot(dc, cx, cy, 7.5f, g_app.Palette()[i]);
             dc->DrawEllipse(D2D1::Ellipse({cx, cy}, 7.5f, 7.5f), ui::Brush(dc, 0x80FFFFFF), 1);
             continue;
         }

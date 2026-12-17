@@ -24,7 +24,10 @@ public:
     // espectador, al pintarse, provoca una imagen nueva aunque no salga en ella.
     int Poll(const std::function<void(const uint8_t* bits, size_t pitch)>& use, const RECT* ignore = nullptr);
     bool Rotated() const { return rotated_; }
-    uint32_t Px(int x, int y) const { return px_[(size_t)y * w_ + x]; }  // BGRA en un uint32 (0xAARRGGBB)
+    uint32_t Px(int x, int y) const {  // BGRA en un uint32 (0xAARRGGBB); 0 fuera (o si se ha perdido la captura)
+        size_t i = (size_t)y * w_ + x;
+        return x >= 0 && y >= 0 && x < w_ && y < h_ && i < px_.size() ? px_[i] : 0;
+    }
     int Width() const { return w_; }
     int Height() const { return h_; }
     const std::wstring& AdapterName() const { return adapter_; }

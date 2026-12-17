@@ -24,6 +24,10 @@ class Mirror;
 bool g_deviceLostFlag();
 
 enum class HotkeyId { Draw = 1, Focus, Hide, Clear, Zoom, Board, Notes, Laser, Count };
+// Resultado de cambiar un atajo desde la ventana de ajustes.
+enum class HotkeyChange { Ok, Invalid, Types, Duplicate, Busy };
+// Colores que se ofrecen al cambiar uno de la paleta.
+extern const uint32_t kPresetColors[18];
 // Dónde se dibuja: la pantalla, la pizarra o la imagen congelada (zoom o congelar). Cada uno con su historial.
 enum class Space { Screen, Board, Frozen };
 enum class BoardStyle { Dark, Light, Translucent };
@@ -45,7 +49,8 @@ public:
     bool Hidden() const { return hidden_; }
     core::Tool Tool() const { return tool_; }
     int ColorIndex() const { return colorIndex_; }
-    uint32_t Color() const { return kPalette[colorIndex_]; }
+    uint32_t Color() const { return palette_[colorIndex_]; }
+    const uint32_t* Palette() const { return palette_; }
     int WidthRef() const { return widthRef_; }
     bool Temporal() const { return temporal_; }
     bool Rounded() const { return rounded_; }
@@ -56,6 +61,27 @@ public:
     void SetHalo(bool on);
     int HaloSurface() const { return haloSurface_; }
     void ClickRingForTest(bool right) { ClickRing(right); }
+    // Ventana de ajustes (y lo que cambia desde ella, aplicado al momento y guardado en ajustes.txt).
+    void OpenSettings();
+    void SettingsClosed();
+    bool SettingsVisible() const;
+    class SettingsWindow* GetSettingsWindow() const { return settingsWin_.get(); }
+    bool Spanish() const { return lang_ == "es"; }
+    std::string SettingValue(const std::string& key) const { return settings_.Get(key); }
+    void SetSpanish(bool es);
+    void SetPaletteColor(int i, uint32_t argb);
+    void ResetPalette();
+    double InkWait() const { return ink_.HoldSeconds(); }
+    double InkFadeTime() const { return ink_.FadeSeconds(); }
+    void SetInkTimes(double wait, double fade);
+    void SetCountdownMinutes(int m);
+    const core::HotkeySpec& Hotkey(HotkeyId id) const { return hotkeys_[(int)id]; }
+    bool HotkeyOk(HotkeyId id) const { return hotkeyOk_[(int)id]; }
+    // Comprueba y registra un atajo nuevo; si no se puede, deja el anterior. other: con qué choca.
+    HotkeyChange SetHotkey(HotkeyId id, const core::HotkeySpec& h, std::wstring* other);
+    void SuspendHotkeys(bool on);  // mientras se captura una combinación, los atajos no saltan
+    bool Autostart() const;
+    void SetAutostart(bool on);
     bool ShowKeys() const { return keysOn_; }
     void SetShowKeys(bool on);
     bool RawKeyboardActive() const { return rawKeyboard_; }
@@ -220,8 +246,6 @@ private:
     void SaveSettings();
     void AddTrayIcon();
     void ShowTrayMenu();
-    bool Autostart() const;
-    void SetAutostart(bool on);
     void RaiseAll();
     void FirstUse();
     void Notify(const std::wstring& text, UINT ms);
@@ -326,6 +350,9 @@ private:
     std::wstring notesPath_;
     std::unique_ptr<Viewer> viewer_;
     std::unique_ptr<Mirror> mirror_;
+    std::unique_ptr<class SettingsWindow> settingsWin_;
+    uint32_t palette_[6] = {};
+    bool testAutostart_ = false;  // en la prueba no se toca el registro
     bool mirrorPick_ = false, pickLeavesDraw_ = false;
     HWND WindowAt(POINT p) const;
     void EndMirrorPick();
@@ -344,6 +371,7 @@ private:
     bool textMono_ = false, textBackground_ = false;
     core::HotkeySpec hotkeys_[(int)HotkeyId::Count];
     bool hotkeyOk_[(int)HotkeyId::Count] = {};
+    bool hotkeysSuspended_ = false;
 
     // Arrastre en curso sobre el lienzo.
     enum class Drag { None, Stroke, Move, Resize, Band, Erase, Crop };

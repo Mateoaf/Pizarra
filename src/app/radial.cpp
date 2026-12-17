@@ -145,7 +145,7 @@ void Radial::Paint(ID2D1DeviceContext* dc, float w, float h) {
         D2D1_POINT_2F p = {c.x + r * std::cos(a), c.y + r * std::sin(a)};
         if (hover_ == kTools + i) dc->FillEllipse(D2D1::Ellipse(p, 16, 16), ui::Brush(dc, ui::kBgHover));
         if (i == g_app.ColorIndex()) dc->DrawEllipse(D2D1::Ellipse(p, 14, 14), ui::Brush(dc, ui::kText), 2);
-        dc->FillEllipse(D2D1::Ellipse(p, 10, 10), ui::Brush(dc, kPalette[i]));
+        dc->FillEllipse(D2D1::Ellipse(p, 10, 10), ui::Brush(dc, g_app.Palette()[i]));
         dc->DrawEllipse(D2D1::Ellipse(p, 10, 10), ui::Brush(dc, 0x80FFFFFF), 1);
     }
     // Centro: soltar aquí deja el menú abierto; un clic lo cierra.

@@ -263,3 +263,29 @@ El 2026-12-17 el usuario dio la fase 0 por buena sin repetir la lista de comprob
   - Por eso la prueba de integración mete la presión por la misma puerta que usa el lienzo (`PointerDown` y `PointerMove` con presión).
   - Leer la presión de los mensajes `WM_POINTER` de un lápiz real queda para probar a mano.
 - **Pruebas más robustas:** las secciones nuevas ya no entran en modo dibujo con `ToggleDraw` (el monitor del cursor), sino en el monitor de la prueba. Con el cursor en otro monitor, elegir la ventana del espejo fallaba y arrastraba al resto.
+
+## Fase 4, paso 5: ventana de ajustes
+
+- **Qué es:** un `Panel` más (privado con `WDA_EXCLUDEFROMCAPTURE` comprobado, Direct2D, siempre encima). Se abre desde la bandeja y desde «Más» → «Ajustes…». Se arrastra por el título y se cierra con la X, «Cerrar» o Esc.
+  - Una sola función, `Layout`, da los rectángulos de todo; el pintado y los clics salen de ella, así no se descuadran.
+- **Qué cambia:** idioma, iniciar con Windows, los ocho atajos, los seis colores de la paleta, el grosor, la espera y el fundido de la tinta temporal, los minutos de la cuenta atrás propia y siete opciones (clics, halo, atajos, foco rectangular, texto monoespaciado, texto con fondo, esquinas). Todo se aplica al momento y se guarda en `ajustes.txt`; el archivo sigue sirviendo, y desde la ventana hay un enlace para abrirlo.
+- **Paleta:** 6 colores cambiables, en `colores=#RRGGBB,...`. Se cambian eligiendo un color de la paleta y luego uno de 18 propuestos, todos vivos y legibles con el borde de contraste. Sin selector libre de color: se evita elegir colores ilegibles a 720p y se ahorra un diálogo.
+- **Atajos:**
+  - Para capturar una combinación, la ventana toma el teclado un momento: se le quita `WS_EX_NOACTIVATE` tras un clic en ella. Al acabar, el foco vuelve a la ventana anterior.
+  - Mientras se captura, los atajos globales se sueltan, porque si no la combinación saltaría en vez de llegar.
+  - Se rechazan:
+    - lo que no lleva Ctrl, Alt o Win;
+    - lo que ya es de otro atajo de Pizarra (dice de cuál);
+    - Ctrl+Alt+tecla cuando en el teclado actual escribe un carácter, porque es AltGr (con el teclado español, Ctrl+Alt+E escribe €). Se comprueba con `ToUnicodeEx` sin cambiar el estado del teclado;
+    - lo que otro programa tiene registrado: queda marcado «ocupado» y el atajo anterior sigue funcionando.
+  - En la lista, un atajo que no se pudo registrar al arrancar sale en rojo con «ocupado».
+- **«Iniciar con Windows» en la prueba:** se guarda en memoria y no toca el registro del usuario. `SaveSettings` en la prueba actualiza los valores en memoria sin escribir archivo, para poder comprobar qué se guardaría.
+- **Pruebas:**
+  - excluida de la captura, más el control sin exclusión;
+  - abrir no roba el foco;
+  - opciones, idioma, paleta, grosor, tinta, cuenta atrás e inicio;
+  - atajo nuevo registrado de verdad, con el viejo liberado;
+  - repetido, ocupado por otra ventana, sin modificador, Esc y AltGr con teclado español;
+  - se cierra.
+  - La prueba guarda una imagen en `build\ajustes.png`.
+- **Captura de la prueba más segura:** `DesktopCapture::Px` devuelve 0 fuera de rango. Si Windows quita la duplicación y el monitor no vuelve, la prueba falla en vez de reventar. Pasó una vez, en la sección 28, con un cambio de pantalla ajeno a la prueba.

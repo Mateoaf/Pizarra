@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8"><title>Pizarra · Miniguía</title>
+<style>
+body{margin:0;background:#16171a;color:#e8e8ea;font:15px/1.5 "Segoe UI",sans-serif}
+main{max-width:980px;margin:auto;padding:28px}
+h1{margin:0;font-size:30px}h1 span{color:#ffd60a}
+.sub{color:#9a9ca3;margin:4px 0 24px}
+.flow{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:26px}
+.step{background:#23252a;border-radius:12px;padding:12px 16px;flex:1;min-width:150px}
+.step b{display:block;font-size:22px;color:#ffd60a}
+.arrow{color:#5a5d66;font-size:22px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:14px}
+.card{background:#1f2125;border:1px solid #2d2f35;border-radius:12px;padding:14px 16px}
+.card h2{margin:0 0 8px;font-size:16px}
+.row{display:flex;justify-content:space-between;gap:10px;padding:3px 0;border-bottom:1px solid #2a2c31}
+.row:last-child{border:0}
+kbd{background:#2e3138;border:1px solid #444852;border-bottom-width:3px;border-radius:6px;padding:0 6px;font:12px Consolas,monospace;white-space:nowrap}
+.priv{color:#7ee0a0}.pub{color:#ffb86b}
+.note{margin-top:20px;color:#9a9ca3;font-size:13px}
+</style></head><body><main>
+<h1>✏️ Pizarra <span>· miniguía</span></h1>
+<div class="sub">Para dibujar encima de la pantalla que compartes en Discord.</div>
+
+<div class="flow">
+ <div class="step"><b>1</b>Abre <kbd>Pizarra.exe</kbd>: aparece la barra</div><div class="arrow">→</div>
+ <div class="step"><b>2</b><kbd>Ctrl+Alt+D</kbd> para dibujar</div><div class="arrow">→</div>
+ <div class="step"><b>3</b>Dibuja con el ratón</div><div class="arrow">→</div>
+ <div class="step"><b>4</b><kbd>Esc</kbd> para volver al ratón</div>
+</div>
+
+<div class="grid">
+ <div class="card"><h2>🌐 Atajos que funcionan siempre</h2>
+  <div class="row"><span>Modo dibujo (mantenido: solo mientras lo pulsas)</span><kbd>Ctrl+Alt+D</kbd></div>
+  <div class="row"><span>Foco (oscurece lo demás)</span><kbd>Ctrl+Alt+F</kbd></div>
+  <div class="row"><span>Ocultar las anotaciones</span><kbd>Ctrl+Alt+H</kbd></div>
+  <div class="row"><span>Borrar todo</span><kbd>Ctrl+Alt+B</kbd></div>
+  <div class="row"><span>Zoom congelado</span><kbd>Ctrl+Alt+Z</kbd></div>
+  <div class="row"><span>Pizarra en blanco</span><kbd>Ctrl+Alt+K</kbd></div>
+  <div class="row"><span>Notas privadas</span><kbd>Ctrl+Alt+N</kbd></div>
+ </div>
+ <div class="card"><h2>🖌️ Herramientas (en modo dibujo)</h2>
+  <div class="row"><span>Lápiz · subrayador · flecha · rectángulo</span><kbd>1 2 3 4</kbd></div>
+  <div class="row"><span>Texto · borrador · seleccionar</span><kbd>X E V</kbd></div>
+  <div class="row"><span>Láser · censura · foco</span><kbd>L C 6</kbd></div>
+  <div class="row"><span>Tinta que se borra sola</span><kbd>T</kbd></div>
+  <div class="row"><span>Menú circular de herramientas</span><kbd>clic derecho</kbd></div>
+  <div class="row"><span>Grosor</span><kbd>rueda</kbd></div>
+  <div class="row"><span>Línea recta, cuadrado o círculo</span><kbd>Mayús</kbd></div>
+  <div class="row"><span>Forma perfecta: acaba el trazo y quédate quieto</span><kbd>½ s</kbd></div>
+ </div>
+ <div class="card"><h2>↩️ Editar</h2>
+  <div class="row"><span>Deshacer · rehacer</span><kbd>Ctrl+Z / Ctrl+Y</kbd></div>
+  <div class="row"><span>Duplicar lo seleccionado</span><kbd>Ctrl+D</kbd></div>
+  <div class="row"><span>Borrar la selección · borrar todo</span><kbd>Supr</kbd></div>
+  <div class="row"><span>Cerrar lo abierto o volver al ratón</span><kbd>Esc</kbd></div>
+ </div>
+ <div class="card"><h2>🔍 Presentar</h2>
+  <div class="row"><span>Zoom: ampliar · grosor</span><kbd>rueda / Ctrl+rueda</kbd></div>
+  <div class="row"><span>Congelar la pantalla</span><kbd>P</kbd></div>
+  <div class="row"><span>Pizarra: página siguiente · anterior</span><kbd>AvPág / RePág</kbd></div>
+  <div class="row"><span>Cuenta atrás, vista a 720p, fondo de la pizarra</span><kbd>Más</kbd></div>
+ </div>
+ <div class="card"><h2>💾 Guardar</h2>
+  <div class="row"><span>Copiar la pantalla · un recorte</span><kbd>Ctrl+C / Ctrl+Mayús+C</kbd></div>
+  <div class="row"><span>Guardar · abrir una sesión</span><kbd>Ctrl+S / Ctrl+O</kbd></div>
+  <div class="row"><span>Guardar como PNG</span><kbd>Ctrl+Mayús+S</kbd></div>
+ </div>
+ <div class="card"><h2>👀 Qué ve el público</h2>
+  <div class="row"><span class="pub">Lo ven</span><span>trazos, censura, foco, láser, zoom, pizarra y cuenta atrás</span></div>
+  <div class="row"><span class="priv">No lo ven</span><span>barra, menús, avisos, notas y vista a 720p</span></div>
+ </div>
+</div>
+<div class="note">Consejo: la censura es siempre opaca. Sigue tapando aunque ocultes las anotaciones o la tinta se desvanezca.</div>
+</main></body></html>

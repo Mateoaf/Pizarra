@@ -7,7 +7,7 @@
 class Panel {
 public:
     virtual ~Panel() = default;
-    bool Create(int x, int y, int w, int h);  // píxeles físicos
+    bool Create(int x, int y, int w, int h, bool clickThrough = false);  // píxeles físicos
     void Destroy();
     bool Exists() const { return hwnd_ != nullptr; }
     void SetBounds(int x, int y, int w, int h);

@@ -147,6 +147,11 @@ void Icon(ID2D1DeviceContext* dc, Cmd c, D2D1_RECT_F r, uint32_t col) {
         Poly(dc, {{x - 2, y - 2}, {x - 2, y + 5}}, col, 1.4f);
         Poly(dc, {{x + 2, y - 2}, {x + 2, y + 5}}, col, 1.4f);
         break;
+    case Cmd::Copy:
+        dc->DrawRoundedRectangle(D2D1::RoundedRect(RectF(x - 7, y - 7, x + 3, y + 4), 2, 2), ui::Brush(dc, col), 1.6f);
+        dc->FillRoundedRectangle(D2D1::RoundedRect(RectF(x - 3, y - 3, x + 8, y + 8), 2, 2), ui::Brush(dc, ui::kBg));
+        dc->DrawRoundedRectangle(D2D1::RoundedRect(RectF(x - 3, y - 3, x + 8, y + 8), 2, 2), ui::Brush(dc, col), 1.6f);
+        break;
     case Cmd::More:
         for (float dx : {-6.f, 0.f, 6.f}) Dot(dc, x + dx, y, 1.9f, col);
         break;
@@ -159,8 +164,69 @@ void Icon(ID2D1DeviceContext* dc, Cmd c, D2D1_RECT_F r, uint32_t col) {
 }
 
 bool IsColor(Cmd c) { return c >= Cmd::Color0 && c <= Cmd::Color5; }
+bool IsExtra(Cmd c) { return c >= Cmd::ToolExtra0 && c <= Cmd::ToolExtra8; }
 
 }  // namespace
+
+const core::Tool kExtraTools[9] = {core::Tool::Number, core::Tool::Focus,  core::Tool::Ellipse,
+                                   core::Tool::Line,   core::Tool::Text,   core::Tool::Eraser,
+                                   core::Tool::Select, core::Tool::Laser,  core::Tool::Censor};
+
+void DrawToolIcon(ID2D1DeviceContext* dc, core::Tool t, D2D1_RECT_F r, uint32_t col) {
+    float x = (r.left + r.right) / 2, y = (r.top + r.bottom) / 2;
+    using core::Tool;
+    switch (t) {
+    case Tool::Pen: Icon(dc, Cmd::Pen, r, col); break;
+    case Tool::Highlighter: Icon(dc, Cmd::Highlighter, r, col); break;
+    case Tool::Arrow: Icon(dc, Cmd::Arrow, r, col); break;
+    case Tool::Rect: Icon(dc, Cmd::Rect, r, col); break;
+    case Tool::Number:
+        dc->DrawEllipse(D2D1::Ellipse({x, y}, 8, 8), ui::Brush(dc, col), 1.8f);
+        Poly(dc, {{x - 2, y - 3}, {x + 0.5f, y - 5}, {x + 0.5f, y + 5}}, col, 1.8f);
+        break;
+    case Tool::Focus:
+        dc->DrawEllipse(D2D1::Ellipse({x, y}, 8.5f, 8.5f), ui::Brush(dc, col), 1.6f);
+        dc->FillEllipse(D2D1::Ellipse({x, y}, 4, 4), ui::Brush(dc, col));
+        for (float a : {0.f, 1.5708f, 3.1416f, 4.7124f})
+            Poly(dc, {{x + 9.5f * std::cos(a), y + 9.5f * std::sin(a)}, {x + 11.5f * std::cos(a), y + 11.5f * std::sin(a)}},
+                 col, 1.6f);
+        break;
+    case Tool::Ellipse:
+        dc->DrawEllipse(D2D1::Ellipse({x, y}, 9, 6.5f), ui::Brush(dc, col), 2.f);
+        break;
+    case Tool::Line:
+        Poly(dc, {{x - 8, y + 6}, {x + 8, y - 6}}, col, 2.f);
+        break;
+    case Tool::Text:
+        Poly(dc, {{x - 7, y - 7}, {x + 7, y - 7}}, col, 2.2f);
+        Poly(dc, {{x, y - 7}, {x, y + 8}}, col, 2.2f);
+        break;
+    case Tool::Eraser:
+        Poly(dc, {{x - 9, y + 3}, {x - 2, y - 6}, {x + 6, y}, {x - 1, y + 8}}, col, 1.8f, true);
+        Poly(dc, {{x - 5.5f, y - 1.5f}, {x + 2.5f, y + 4.5f}}, col, 1.4f);
+        Poly(dc, {{x + 1, y + 8}, {x + 9, y + 8}}, col, 1.4f);
+        break;
+    case Tool::Select:
+        Poly(dc, {{x - 6, y - 8}, {x - 6, y + 6}, {x - 2.5f, y + 2.5f}, {x + 0.5f, y + 8.5f}, {x + 3, y + 7.5f},
+                  {x, y + 1.5f}, {x + 5, y + 1.5f}},
+             col, 1.6f, true);
+        break;
+    case Tool::Laser:
+        dc->FillEllipse(D2D1::Ellipse({x + 3, y - 3}, 6, 6), ui::Brush(dc, (g_app.Color() & 0x00FFFFFF) | 0x50000000));
+        Dot(dc, x + 3, y - 3, 3, g_app.Color());
+        Poly(dc, {{x - 9, y + 9}, {x - 2, y + 2}}, col, 1.6f);
+        break;
+    case Tool::Censor: {
+        D2D1_RECT_F rr = RectF(x - 9, y - 6, x + 9, y + 6);
+        dc->FillRectangle(rr, ui::Brush(dc, 0xFF0E0F10));
+        dc->DrawRectangle(rr, ui::Brush(dc, col), 1.4f);
+        for (float k : {-6.f, 0.f, 6.f}) Poly(dc, {{x + k - 3, y + 5}, {x + k + 3, y - 5}}, 0xFF5A5D63, 1.6f);
+        break;
+    }
+    default:
+        break;
+    }
+}
 
 // ---------------------------------------------------------------- ayuda emergente
 
@@ -216,12 +282,21 @@ struct MenuRow {
     Cmd cmd;
     bool sepBefore;
 };
-const MenuRow kRows[] = {{Cmd::MenuRounded, false}, {Cmd::MenuHide, false}, {Cmd::MenuHideBar, true},
-                         {Cmd::MenuSettings, false}, {Cmd::MenuQuit, true}};
-constexpr float kRowH = 32, kMenuW = 300, kPad = 6, kSep = 9;
+const MenuRow kRows[] = {{Cmd::MenuFocusRect, true},  {Cmd::MenuTextMono, false}, {Cmd::MenuTextBackground, false},
+                         {Cmd::MenuRounded, false},   {Cmd::MenuHide, true},      {Cmd::MenuHideBar, false},
+                         {Cmd::MenuSettings, true},   {Cmd::MenuQuit, false}};
+constexpr float kRowH = 32, kMenuW = 330, kPad = 6, kSep = 9;
+// Rejilla de herramientas arriba: una fila de iconos y debajo el nombre de la que está bajo el ratón.
+constexpr float kCell = 34, kGridTop = 8, kGridLabel = 24;
+constexpr float kGridH = kGridTop + kCell + kGridLabel;
+
+D2D1_RECT_F CellRect(int i) {
+    float left = (kMenuW - 9 * kCell) / 2;
+    return RectF(left + i * kCell + 1, kGridTop, left + (i + 1) * kCell - 1, kGridTop + kCell);
+}
 
 float RowTop(int i) {
-    float y = kPad;
+    float y = kGridH;
     for (int k = 0; k <= i; ++k) {
         if (kRows[k].sepBefore) y += kSep;
         if (k < i) y += kRowH;
@@ -243,7 +318,11 @@ void Menu::Open(RECT anchor, float scale) {
 }
 
 Cmd Menu::HitTest(LPARAM l) const {
-    float y = GET_Y_LPARAM_SAFE(l) / Scale();
+    float x = GET_X_LPARAM_SAFE(l) / Scale(), y = GET_Y_LPARAM_SAFE(l) / Scale();
+    for (int i = 0; i < 9; ++i) {
+        D2D1_RECT_F r = CellRect(i);
+        if (x >= r.left - 1 && x < r.right + 1 && y >= r.top && y < r.bottom) return (Cmd)((int)Cmd::ToolExtra0 + i);
+    }
     for (int i = 0; i < (int)std::size(kRows); ++i)
         if (y >= RowTop(i) && y < RowTop(i) + kRowH) return kRows[i].cmd;
     return Cmd::None;
@@ -253,16 +332,38 @@ void Menu::Paint(ID2D1DeviceContext* dc, float w, float h) {
     D2D1_ROUNDED_RECT rr = D2D1::RoundedRect(RectF(0.5f, 0.5f, w - 0.5f, h - 0.5f), 8, 8);
     dc->FillRoundedRectangle(rr, ui::Brush(dc, ui::kBg));
     dc->DrawRoundedRectangle(rr, ui::Brush(dc, ui::kLine), 1);
+    int named = -1;
+    for (int i = 0; i < 9; ++i) {
+        D2D1_RECT_F r = CellRect(i);
+        Cmd c = (Cmd)((int)Cmd::ToolExtra0 + i);
+        bool active = kExtraTools[i] == core::Tool::Focus ? g_app.FocusOn() : g_app.Tool() == kExtraTools[i];
+        if (active) dc->FillRoundedRectangle(D2D1::RoundedRect(r, 6, 6), ui::Brush(dc, ui::kAccent));
+        else if (hover_ == c) dc->FillRoundedRectangle(D2D1::RoundedRect(r, 6, 6), ui::Brush(dc, ui::kBgHover));
+        DrawToolIcon(dc, kExtraTools[i], r, ui::kText);
+        if (hover_ == c || (named < 0 && active && kExtraTools[i] != core::Tool::Focus)) named = i;
+    }
+    if (named >= 0) {
+        static const S names[9] = {S::ToolNumber, S::ToolFocus, S::ToolEllipse, S::ToolLine, S::ToolText,
+                                   S::ToolEraser, S::ToolSelect, S::ToolLaser, S::ToolCensor};
+        std::wstring label = named == 1 ? Fmt(S::ToolFocus, g_app.HotkeyText(HotkeyId::Focus)) : Tx(names[named]);
+        ui::Text(dc, label.c_str(), RectF(kPad, kGridTop + kCell + 3, w - kPad, kGridH), 12.5f, ui::kMuted, false, true);
+    }
     for (int i = 0; i < (int)std::size(kRows); ++i) {
         float top = RowTop(i);
         if (kRows[i].sepBefore)
             dc->DrawLine({10, top - kSep / 2}, {w - 10, top - kSep / 2}, ui::Brush(dc, ui::kLine), 1);
         D2D1_RECT_F r = RectF(kPad, top, w - kPad, top + kRowH);
         if (hover_ == kRows[i].cmd) dc->FillRoundedRectangle(D2D1::RoundedRect(r, 5, 5), ui::Brush(dc, ui::kBgHover));
-        bool checked = (kRows[i].cmd == Cmd::MenuRounded && g_app.Rounded()) || (kRows[i].cmd == Cmd::MenuHide && g_app.Hidden());
+        Cmd rc = kRows[i].cmd;
+        bool checked = (rc == Cmd::MenuRounded && g_app.Rounded()) || (rc == Cmd::MenuHide && g_app.Hidden()) ||
+                       (rc == Cmd::MenuFocusRect && g_app.FocusRect()) || (rc == Cmd::MenuTextMono && g_app.TextMono()) ||
+                       (rc == Cmd::MenuTextBackground && g_app.TextBackground());
         if (checked) Poly(dc, {{r.left + 10, top + 16}, {r.left + 14, top + 20}, {r.left + 22, top + 11}}, ui::kText, 2);
         std::wstring label;
         switch (kRows[i].cmd) {
+        case Cmd::MenuFocusRect: label = Tx(S::MenuFocusRect); break;
+        case Cmd::MenuTextMono: label = Tx(S::MenuTextMono); break;
+        case Cmd::MenuTextBackground: label = Tx(S::MenuTextBackground); break;
         case Cmd::MenuRounded: label = Tx(S::MenuRounded); break;
         case Cmd::MenuHide: label = Fmt(S::MenuHide, g_app.HotkeyText(HotkeyId::Hide)); break;
         case Cmd::MenuHideBar: label = Tx(S::MenuHideBar); break;
@@ -294,9 +395,21 @@ LRESULT Menu::Proc(UINT m, WPARAM w, LPARAM l) {
     case WM_LBUTTONUP: {
         Cmd c = HitTest(l);
         if (c == Cmd::None) return 0;
+        if (IsExtra(c)) {
+            Close();
+            g_app.SetTool(kExtraTools[(int)c - (int)Cmd::ToolExtra0], true);
+            return 0;
+        }
+        // Las opciones se quedan abiertas para poder marcar varias; las acciones lo cierran.
+        switch (c) {
+        case Cmd::MenuFocusRect: g_app.SetFocusRect(!g_app.FocusRect()); Invalidate(); return 0;
+        case Cmd::MenuTextMono: g_app.SetTextMono(!g_app.TextMono()); Invalidate(); return 0;
+        case Cmd::MenuTextBackground: g_app.SetTextBackground(!g_app.TextBackground()); Invalidate(); return 0;
+        case Cmd::MenuRounded: g_app.SetRounded(!g_app.Rounded()); Invalidate(); return 0;
+        default: break;
+        }
         Close();
         switch (c) {
-        case Cmd::MenuRounded: g_app.SetRounded(!g_app.Rounded()); break;
         case Cmd::MenuHide: g_app.SetHidden(!g_app.Hidden()); break;
         case Cmd::MenuHideBar: g_app.ShowBar(false); break;
         case Cmd::MenuSettings: g_app.OpenSettingsFile(); break;
@@ -339,7 +452,7 @@ void Bar::Layout() {
     add(Cmd::WidthPreview, 28);
     add(Cmd::Thicker, 22);
     sep();
-    for (Cmd c : {Cmd::Temporal, Cmd::Undo, Cmd::Redo, Cmd::Clear}) add(c, 32);
+    for (Cmd c : {Cmd::Temporal, Cmd::Undo, Cmd::Redo, Cmd::Clear, Cmd::Copy}) add(c, 32);
     sep();
     add(Cmd::More, 32);
     add(Cmd::Collapse, 24);
@@ -419,15 +532,23 @@ void Bar::Notify(const std::wstring& text, UINT ms) {
     toast.Notify(text, Bounds(), Scale(), ms);
 }
 
+void Bar::AskCensors(int n) {
+    if (!Exists()) return;
+    toast.Show(false);
+    confirm.Ask(n, Bounds(), Scale());
+}
+
 bool Bar::RecreateAll() {
     g_roundStyle.reset();
-    return RecreateGraphics() && tip.RecreateGraphics() && toast.RecreateGraphics() && menu.RecreateGraphics();
+    return RecreateGraphics() && tip.RecreateGraphics() && toast.RecreateGraphics() && menu.RecreateGraphics() &&
+           confirm.RecreateGraphics();
 }
 
 void Bar::DestroyAll() {
     tip.Destroy();
     toast.Destroy();
     menu.Destroy();
+    confirm.Destroy();
     Destroy();
     g_roundStyle.reset();
 }
@@ -436,6 +557,7 @@ void Bar::RaiseAll() {
     Raise();
     if (menu.Visible()) menu.Raise();
     if (toast.Visible()) toast.Raise();
+    if (confirm.Visible()) confirm.Raise();
 }
 
 Cmd Bar::HitTest(LPARAM l) const {
@@ -466,7 +588,16 @@ std::wstring Bar::TooltipFor(Cmd c) const {
     case Cmd::Undo: return Tx(S::Undo);
     case Cmd::Redo: return Tx(S::Redo);
     case Cmd::Clear: return Fmt(S::Clear, g_app.HotkeyText(HotkeyId::Clear));
-    case Cmd::More: return Tx(S::More);
+    case Cmd::Copy: return Tx(S::Copy);
+    case Cmd::More: {
+        for (int i = 0; i < 9; ++i)
+            if (kExtraTools[i] == g_app.Tool()) {
+                static const S names[9] = {S::ToolNumber, S::ToolFocus, S::ToolEllipse, S::ToolLine, S::ToolText,
+                                           S::ToolEraser, S::ToolSelect, S::ToolLaser, S::ToolCensor};
+                return std::wstring(Tx(names[i])) + L" · " + Tx(S::MoreTools);
+            }
+        return Tx(S::More);
+    }
     case Cmd::Collapse: return Tx(S::Collapse);
     case Cmd::Expand: return Tx(S::Expand);
     default: return IsColor(c) ? Tx(S::Color) : L"";
@@ -487,6 +618,7 @@ void Bar::Execute(Cmd c) {
     case Cmd::Undo: g_app.Undo(); break;
     case Cmd::Redo: g_app.Redo(); break;
     case Cmd::Clear: g_app.ClearAll(); break;
+    case Cmd::Copy: g_app.CopyScreen(false); break;
     case Cmd::More: {
         if (menu.Visible()) {
             menu.Close();
@@ -543,8 +675,103 @@ void Bar::Paint(ID2D1DeviceContext* dc, float w, float h) {
             dc->DrawEllipse(D2D1::Ellipse({cx, cy}, 7.5f, 7.5f), ui::Brush(dc, 0x80FFFFFF), 1);
             continue;
         }
+        if (it.cmd == Cmd::More) {
+            bool extra = false;
+            for (core::Tool t : kExtraTools) extra |= t == g_app.Tool();
+            if (extra) {
+                dc->FillRoundedRectangle(rr, ui::Brush(dc, ui::kAccent));
+                DrawToolIcon(dc, g_app.Tool(), it.r, ui::kText);
+                Dot(dc, it.r.right - 4, it.r.bottom - 4, 1.4f, ui::kText);  // hay más dentro
+                continue;
+            }
+        }
         Icon(dc, it.cmd, it.r, disabled ? 0x80888888 : ui::kText);
     }
+}
+
+// ---------------------------------------------------------------- confirmación de las censuras
+
+namespace {
+constexpr float kAskW = 360, kAskH = 92;
+}
+
+void Confirm::Ask(int censors, RECT anchor, float scale) {
+    censors_ = censors;
+    hover_ = -1;
+    tracking_ = false;
+    int w = Px(kAskW, scale), h = Px(kAskH, scale);
+    if (!Exists() && !Create(0, 0, w, h)) return;
+    POINT p = PlaceNear(anchor, w, h, Px(8, scale), false, hwnd_);
+    SetBounds(p.x, p.y, w, h);
+    Show(true);
+}
+
+D2D1_RECT_F Confirm::ButtonRect(int i, float w, float h) const {
+    float bw = 130, gap = 10, right = w - 14;
+    float left = i == 1 ? right - bw : right - 2 * bw - gap;
+    return RectF(left, h - 14 - 30, left + bw, h - 14);
+}
+
+int Confirm::HitTest(LPARAM l) const {
+    float x = GET_X_LPARAM_SAFE(l) / Scale(), y = GET_Y_LPARAM_SAFE(l) / Scale();
+    for (int i = 0; i < 2; ++i) {
+        D2D1_RECT_F r = ButtonRect(i, w_ / Scale(), h_ / Scale());
+        if (x >= r.left && x < r.right && y >= r.top && y < r.bottom) return i;
+    }
+    return -1;
+}
+
+POINT Confirm::ButtonCenter(int i) const {
+    RECT b = Bounds();
+    D2D1_RECT_F r = ButtonRect(i, w_ / Scale(), h_ / Scale());
+    return {b.left + (LONG)((r.left + r.right) / 2 * Scale()), b.top + (LONG)((r.top + r.bottom) / 2 * Scale())};
+}
+
+void Confirm::Paint(ID2D1DeviceContext* dc, float w, float h) {
+    D2D1_ROUNDED_RECT rr = D2D1::RoundedRect(RectF(0.5f, 0.5f, w - 0.5f, h - 0.5f), 8, 8);
+    dc->FillRoundedRectangle(rr, ui::Brush(dc, ui::kBg));
+    dc->DrawRoundedRectangle(rr, ui::Brush(dc, ui::kAccent), 1.5f);
+    wchar_t q[256];
+    swprintf(q, 256, Tx(S::CensorAsk), censors_);
+    ui::Text(dc, q, RectF(14, 12, w - 14, 40), 14, ui::kText);
+    for (int i = 0; i < 2; ++i) {
+        D2D1_RECT_F r = ButtonRect(i, w, h);
+        uint32_t bg = i == 0 ? (hover_ == 0 ? 0xFF5D6BE0 : ui::kAccent) : (hover_ == 1 ? ui::kBgHover : 0xFF2C2E32);
+        dc->FillRoundedRectangle(D2D1::RoundedRect(r, 6, 6), ui::Brush(dc, bg));
+        ui::Text(dc, Tx(i == 0 ? S::CensorRemove : S::CensorKeep), r, 13.5f, ui::kText, i == 0, true);
+    }
+}
+
+LRESULT Confirm::Proc(UINT m, WPARAM w, LPARAM l) {
+    switch (m) {
+    case WM_MOUSEMOVE: {
+        if (!tracking_) {
+            TRACKMOUSEEVENT t{sizeof t, TME_LEAVE, hwnd_, 0};
+            tracking_ = TrackMouseEvent(&t);
+        }
+        int hv = HitTest(l);
+        if (hv != hover_) {
+            hover_ = hv;
+            Invalidate();
+        }
+        return 0;
+    }
+    case WM_MOUSELEAVE:
+        tracking_ = false;
+        if (hover_ != -1) {
+            hover_ = -1;
+            Invalidate();
+        }
+        return 0;
+    case WM_LBUTTONUP: {
+        int hv = HitTest(l);
+        if (hv < 0) return 0;
+        Close();
+        g_app.ConfirmClearCensors(hv == 0);
+        return 0;
+    }
+    }
+    return Panel::Proc(m, w, l);
 }
 
 LRESULT Bar::Proc(UINT m, WPARAM w, LPARAM l) {

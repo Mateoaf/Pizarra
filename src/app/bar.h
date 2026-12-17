@@ -4,14 +4,22 @@
 #include <vector>
 
 #include "app/panel.h"
+#include "core/scene.h"
 
 enum class Cmd {
     None, Grip, Mode, Pen, Highlighter, Arrow, Rect,
     Color0, Color1, Color2, Color3, Color4, Color5,
-    Thinner, WidthPreview, Thicker, Temporal, Undo, Redo, Clear, More, Collapse, Expand,
-    // menú «Más»
+    Thinner, WidthPreview, Thicker, Temporal, Undo, Redo, Clear, Copy, More, Collapse, Expand,
+    // menú «Más»: herramientas que no caben en la barra y opciones
+    ToolExtra0, ToolExtra1, ToolExtra2, ToolExtra3, ToolExtra4, ToolExtra5, ToolExtra6, ToolExtra7, ToolExtra8,
+    MenuFocusRect, MenuTextMono, MenuTextBackground,
     MenuRounded, MenuHide, MenuHideBar, MenuSettings, MenuQuit,
 };
+
+// Icono de una herramienta (también lo usa el menú radial). Rectángulo en DIP.
+void DrawToolIcon(ID2D1DeviceContext* dc, core::Tool t, D2D1_RECT_F r, uint32_t color);
+// Herramientas que van en «Más», en orden.
+extern const core::Tool kExtraTools[9];
 
 class Tooltip : public Panel {
 public:
@@ -52,6 +60,25 @@ private:
     bool tracking_ = false;
 };
 
+// Pregunta privada tras «Borrar todo» cuando quedan censuras.
+class Confirm : public Panel {
+public:
+    void Ask(int censors, RECT anchor, float scale);
+    void Close() { Show(false); }
+    // Centro en pantalla de un botón (para las pruebas): 0 = quitar, 1 = mantener.
+    POINT ButtonCenter(int i) const;
+
+protected:
+    void Paint(ID2D1DeviceContext* dc, float w, float h) override;
+    LRESULT Proc(UINT m, WPARAM w, LPARAM l) override;
+
+private:
+    int HitTest(LPARAM l) const;
+    D2D1_RECT_F ButtonRect(int i, float w, float h) const;
+    int censors_ = 0, hover_ = -1;
+    bool tracking_ = false;
+};
+
 class Bar : public Panel {
 public:
     bool Init();
@@ -60,6 +87,7 @@ public:
     void SetCollapsed(bool c);
     void CloseTransient();            // ayuda y menú
     void Notify(const std::wstring& text, UINT ms);
+    void AskCensors(int n);
     bool RecreateAll();
     void DestroyAll();
     void RaiseAll();
@@ -67,6 +95,7 @@ public:
     Menu menu;
     Tooltip tip;
     Toast toast;
+    Confirm confirm;
 
 protected:
     void Paint(ID2D1DeviceContext* dc, float w, float h) override;

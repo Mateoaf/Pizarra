@@ -9,7 +9,7 @@
 
 static const wchar_t kClass[] = L"PizarraPanel";
 
-bool Panel::Create(int x, int y, int w, int h) {
+bool Panel::Create(int x, int y, int w, int h, bool clickThrough) {
     static bool registered = [] {
         WNDCLASSW wc{};
         wc.lpfnWndProc = StaticProc;
@@ -21,12 +21,14 @@ bool Panel::Create(int x, int y, int w, int h) {
     (void)registered;
     w_ = w;
     h_ = h;
-    hwnd_ = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP, kClass, L"",
-                            WS_POPUP, x, y, w, h, nullptr, nullptr, GetModuleHandleW(nullptr), this);
+    DWORD ex = WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP;
+    if (clickThrough) ex |= WS_EX_TRANSPARENT | WS_EX_LAYERED;  // solo se mira: los clics lo atraviesan
+    hwnd_ = CreateWindowExW(ex, kClass, L"", WS_POPUP, x, y, w, h, nullptr, nullptr, GetModuleHandleW(nullptr), this);
     if (!hwnd_) {
         Log("CreateWindowEx(panel) falló: %lu", GetLastError());
         return false;
     }
+    if (clickThrough) SetLayeredWindowAttributes(hwnd_, 0, 255, LWA_ALPHA);
     dpi_ = GetDpiForWindow(hwnd_);
     // Lo que no debe ver el público. Si Windows no lo permite, se avisa.
     if (!g_showPanelsInCapture && !SetWindowDisplayAffinity(hwnd_, WDA_EXCLUDEFROMCAPTURE)) {

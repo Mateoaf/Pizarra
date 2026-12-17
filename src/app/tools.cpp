@@ -1,0 +1,1254 @@
+// Entrada sobre el lienzo y herramientas: trazos, selección, borrador, texto, láser, foco, copiar,
+// tinta temporal e historial.
+#include "app/app.h"
+
+#include <dwmapi.h>
+#include <wincodec.h>
+
+#include <algorithm>
+#include <cmath>
+
+#include "app/bar.h"
+#include "app/canvas.h"
+#include "app/gfx.h"
+#include "app/icons.h"
+#include "app/radial.h"
+#include "app/render.h"
+#include "app/text.h"
+
+using core::Box;
+using core::Pt;
+using core::Stroke;
+
+namespace {
+
+bool ReduceAnimations() {
+    BOOL on = TRUE;
+    SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &on, 0);
+    return !on;
+}
+
+bool ShiftDown() { return GetKeyState(VK_SHIFT) < 0; }
+bool CtrlDown() { return GetKeyState(VK_CONTROL) < 0; }
+bool Inside(Box b, Pt p) { return p.x >= b.l && p.x <= b.r && p.y >= b.t && p.y <= b.b; }
+
+// Lo que dura un clic de selección sin moverse, en píxeles.
+constexpr float kClickSlop = 3;
+
+}  // namespace
+
+// ---------------------------------------------------------------- herramientas y opciones
+
+void App::SetTool(core::Tool t, bool fromUi) {
+    if (t == core::Tool::Focus) {  // el foco no es una herramienta de trazo: se pone y se quita encima de todo
+        SetFocus(!focusOn_);
+        return;
+    }
+    if (editing_ && t != core::Tool::Text) FinishText();
+    if (t != core::Tool::Select) ClearSelection();
+    if (t != core::Tool::Laser) ClearLaserTrail();
+    cropArmed_ = false;
+    tool_ = t;
+    if (fromUi && !Drawing()) ToggleDraw();  // elegir herramienta en la barra es querer dibujar
+    UpdateCursor();
+    SaveSettings();
+    if (bar_) bar_->Refresh();
+}
+
+void App::SetColor(int i, bool fromUi) {
+    colorIndex_ = std::clamp(i, 0, 5);
+    if (!selected_.empty()) RecolorSelection();
+    if (editing_) {
+        text_.color = Color();
+        RenderOverlay();
+        g_gfx.Commit();
+    }
+    if (fromUi && !Drawing()) ToggleDraw();
+    UpdateCursor();
+    SaveSettings();
+    if (bar_) bar_->Refresh();
+}
+
+void App::SetWidth(int ref) {
+    int w = std::clamp(ref, 2, 16);
+    if (w == widthRef_) return;
+    widthRef_ = w;
+    if (editing_) {
+        text_.fontSize = FontPxFor(text_.surface);
+        RenderOverlay();
+        g_gfx.Commit();
+    }
+    UpdateCursor();
+    SaveSettings();
+    if (bar_) bar_->Refresh();
+}
+
+void App::SetTemporal(bool on) {
+    temporal_ = on;
+    SaveSettings();
+    if (bar_) bar_->Refresh();
+}
+
+void App::SetRounded(bool on) {
+    rounded_ = on;
+    SaveSettings();
+    if (bar_) bar_->Refresh();
+}
+
+void App::SetTextMono(bool on) {
+    textMono_ = on;
+    if (editing_) {
+        text_.mono = on;
+        RenderOverlay();
+        g_gfx.Commit();
+    }
+    SaveSettings();
+    if (bar_) bar_->Refresh();
+}
+
+void App::SetTextBackground(bool on) {
+    textBackground_ = on;
+    if (editing_) {
+        text_.background = on;
+        RenderOverlay();
+        g_gfx.Commit();
+    }
+    SaveSettings();
+    if (bar_) bar_->Refresh();
+}
+
+float App::FontPxFor(int surface) const {
+    for (const Monitor& m : monitors_)
+        if (m.surface == surface)
+            return TextSizeRef(widthRef_) / core::ScaleTo720(m.rect.right - m.rect.left, m.rect.bottom - m.rect.top);
+    return TextSizeRef(widthRef_) * 1.5f;
+}
+
+void App::Wheel(int delta) {
+    if (focusOn_) {  // con el foco puesto, la rueda cambia su tamaño
+        focusSizeRef_ = std::clamp(focusSizeRef_ + (delta > 0 ? 20 : -20), 80, 600);
+        UpdateFocusShape();
+        SaveSettings();
+        return;
+    }
+    SetWidth(widthRef_ + (delta > 0 ? 1 : -1));
+}
+
+// ---------------------------------------------------------------- historial
+
+void App::Apply(const std::vector<core::Change>& changes) {
+    for (const core::Change& ch : changes) {
+        Monitor* m = MonitorFor(ch.surface);
+        if (!m) continue;  // monitor desconectado
+        if (!m->canvas) {
+            EnsureCanvas(*m);  // lo pinta todo
+            continue;
+        }
+        m->canvas->Redraw(ch.layer, ch.box, scene_);
+    }
+    KeepGeometryOf(scene_.Strokes());
+    ReleaseIdleCanvases();
+}
+
+void App::AfterHistoryChange() {
+    // La selección solo conserva lo que sigue existiendo.
+    size_t n = selected_.size();
+    selected_.erase(std::remove_if(selected_.begin(), selected_.end(), [&](uint32_t id) { return !scene_.Find(id); }),
+                    selected_.end());
+    if (selected_.size() != n || !selected_.empty()) RenderOverlay();
+    if (!scene_.HasTemporal() && ink_.At(NowSeconds()) != core::InkFade::Phase::Idle && drag_ != Drag::Stroke &&
+        !editing_) {
+        ink_.Reset();
+        StopTimer(hwnd_, kTimerInk);
+        if (fading_)
+            for (Monitor& m : monitors_)
+                if (m.canvas) m.canvas->ResetTemporalOpacity();
+        fading_ = false;
+    }
+    g_gfx.Commit();
+    if (bar_) bar_->Refresh();
+}
+
+void App::Undo() {
+    if (drag_ != Drag::None) return;
+    if (editing_) FinishText();
+    std::vector<core::Change> ch;
+    if (scene_.Undo(&ch)) Apply(ch);
+    AfterHistoryChange();
+}
+
+void App::Redo() {
+    if (drag_ != Drag::None) return;
+    if (editing_) FinishText();
+    std::vector<core::Change> ch;
+    if (scene_.Redo(&ch)) Apply(ch);
+    AfterHistoryChange();
+}
+
+void App::ClearAll() {
+    if (drag_ != Drag::None) return;
+    if (editing_) FinishText();
+    ClearSelection();
+    int censors = scene_.CountCensors();
+    std::vector<core::Change> ch;
+    // Las censuras no se van con «Borrar todo» sin confirmarlo.
+    if (scene_.ClearAll(&ch, false)) Apply(ch);
+    AfterHistoryChange();
+    if (censors > 0 && bar_) bar_->AskCensors(censors);
+}
+
+void App::ConfirmClearCensors(bool remove) {
+    if (!remove || drag_ != Drag::None) return;
+    ClearSelection();
+    std::vector<core::Change> ch;
+    if (scene_.ClearAll(&ch, true)) Apply(ch);
+    AfterHistoryChange();
+}
+
+bool App::CensorPromptVisible() const { return bar_ && bar_->confirm.Visible(); }
+
+uint32_t App::AddStrokeForTest(int surface, Stroke s) {
+    if (!MonitorFor(surface)) return 0;
+    s.surface = surface;
+    if (s.tool == core::Tool::Text) MeasureText(s);
+    std::vector<core::Change> ch;
+    uint32_t id = scene_.Add(std::move(s), &ch);
+    Apply(ch);
+    if (scene_.HasTemporal()) {
+        ink_.StrokeEnded(NowSeconds());
+        ScheduleInk();
+    }
+    AfterHistoryChange();
+    return id;
+}
+
+bool App::SelectForTest(std::vector<uint32_t> ids, int surface) {
+    selected_ = std::move(ids);
+    selSurface_ = surface;
+    RenderOverlay();
+    g_gfx.Commit();
+    return !selected_.empty();
+}
+
+bool App::MoveSelectionForTest(Pt d) {
+    std::vector<Stroke> moved;
+    for (uint32_t id : selected_)
+        if (const Stroke* s = scene_.Find(id)) {
+            moved.push_back(*s);
+            core::MoveStroke(moved.back(), d);
+        }
+    std::vector<core::Change> ch;
+    if (!scene_.Modify(moved, &ch)) return false;
+    Apply(ch);
+    AfterHistoryChange();
+    return true;
+}
+
+void App::OpenRadialForTest(POINT screen) {
+    if (radial_) radial_->Open(screen, false);
+}
+
+// ---------------------------------------------------------------- tinta temporal
+
+void App::SetFadeTimes(double hold, double fade) { ink_.Configure(hold, fade); }
+
+bool App::InkActive() const { return ink_.At(NowSeconds()) != core::InkFade::Phase::Idle; }
+
+void App::ScheduleInk() {
+    StopTimer(hwnd_, kTimerInk);
+    double t = ink_.NextEventIn(NowSeconds());
+    if (t < 0) return;
+    StartTimer(hwnd_, kTimerInk, (UINT)std::max(1.0, std::ceil(t * 1000)));
+}
+
+void App::OnInkTimer() {
+    StopTimer(hwnd_, kTimerInk);
+    double now = NowSeconds();
+    switch (ink_.At(now)) {
+    case core::InkFade::Phase::Fading:
+        if (!fading_ && !ReduceAnimations()) {
+            // DWM hace el fundido: ni repintados ni temporizadores mientras dura.
+            fading_ = true;
+            float from = (float)ink_.Opacity(now);
+            double left = ink_.NextEventIn(now);
+            for (Monitor& m : monitors_)
+                if (m.canvas) m.canvas->FadeTemporal(from, left);
+            g_gfx.Commit();
+            ScheduleInk();
+            return;
+        }
+        if (!ReduceAnimations()) {
+            ScheduleInk();
+            return;
+        }
+        [[fallthrough]];
+    case core::InkFade::Phase::Done: {
+        std::vector<core::Change> ch;
+        scene_.ExpireTemporal(&ch);
+        for (Monitor& m : monitors_)
+            if (m.canvas) {
+                m.canvas->ClearTemporal();
+                m.canvas->ResetTemporalOpacity();
+            }
+        ink_.Reset();
+        fading_ = false;
+        KeepGeometryOf(scene_.Strokes());
+        size_t n = selected_.size();
+        selected_.erase(std::remove_if(selected_.begin(), selected_.end(), [&](uint32_t id) { return !scene_.Find(id); }),
+                        selected_.end());
+        if (n != selected_.size()) RenderOverlay();
+        ReleaseIdleCanvases();
+        g_gfx.Commit();
+        if (bar_) bar_->Refresh();
+        break;
+    }
+    case core::InkFade::Phase::Waiting:
+        ScheduleInk();
+        break;
+    default:
+        break;
+    }
+}
+
+void App::PauseInk() {
+    if (!temporal_) return;
+    ink_.StrokeStarted();  // mientras se dibuja, el reloj no corre
+    StopTimer(hwnd_, kTimerInk);
+    if (fading_) {
+        fading_ = false;
+        for (Monitor& x : monitors_)
+            if (x.canvas) x.canvas->ResetTemporalOpacity();
+    }
+}
+
+void App::ResumeInk() {
+    if (scene_.HasTemporal()) {
+        ink_.StrokeEnded(NowSeconds());
+        ScheduleInk();
+    } else {
+        ink_.Reset();
+    }
+}
+
+// ---------------------------------------------------------------- entrada
+
+void App::PointerDown(Canvas* c, Pt p) {
+    if (!Drawing() || c->Surface() != drawSurface_ || drag_ != Drag::None) return;
+    if (bar_) bar_->CloseTransient();
+    if (radial_ && radial_->Visible()) {  // un clic fuera del menú radial lo cierra
+        radial_->Close();
+        return;
+    }
+    dragCanvas_ = c;
+    dragStart_ = dragLast_ = p;
+    int surface = c->Surface();
+    if (cropArmed_) {
+        drag_ = Drag::Crop;
+        band_ = {p.x, p.y, p.x, p.y};
+        return;
+    }
+    if (editing_) {
+        if (textCanvas_ == c && Inside(core::Inflate(core::StrokeBounds(text_), 4), p)) return;  // sigue escribiendo
+        FinishText();
+    }
+    switch (tool_) {
+    case core::Tool::Select: {
+        int h = selSurface_ == surface ? HandleAt(p) : -1;
+        Box sb = SelectionBox();
+        if (h < 0 && !(selSurface_ == surface && !sb.Empty() && Inside(core::Inflate(sb, 4), p))) {
+            uint32_t id = scene_.HitTest(surface, p, 6);
+            selected_.clear();
+            selSurface_ = surface;
+            if (id) selected_.push_back(id);
+        }
+        before_.clear();
+        for (uint32_t id : selected_)
+            if (const Stroke* s = scene_.Find(id)) before_.push_back(*s);
+        selStartBox_ = SelectionBox();
+        if (h >= 0) {
+            drag_ = Drag::Resize;
+            handle_ = h;
+        } else if (!selected_.empty()) {
+            drag_ = Drag::Move;
+        } else {
+            drag_ = Drag::Band;
+            band_ = {p.x, p.y, p.x, p.y};
+        }
+        RenderOverlay();
+        g_gfx.Commit();
+        if (bar_) bar_->Refresh();
+        return;
+    }
+    case core::Tool::Eraser:
+        drag_ = Drag::Erase;
+        erased_ = 0;
+        EraseAt(c, p, p);
+        return;
+    case core::Tool::Text: {
+        uint32_t id = scene_.HitTest(surface, p, 4, false);
+        const Stroke* s = id ? scene_.Find(id) : nullptr;
+        dragCanvas_ = nullptr;
+        StartText(c, p, s && s->tool == core::Tool::Text ? id : 0);
+        return;
+    }
+    case core::Tool::Laser:
+        dragCanvas_ = nullptr;
+        return;  // el láser solo sigue al cursor
+    default:
+        StartStroke(c, p);
+    }
+}
+
+void App::StartStroke(Canvas* c, Pt p) {
+    ClearSelection();
+    int mw = c->Width(), mh = c->Height();
+    float w = WidthPxFor(c->Surface());
+    live_ = Stroke{};
+    live_.surface = c->Surface();
+    live_.tool = tool_;
+    live_.color = Color();
+    live_.width = tool_ == core::Tool::Highlighter ? w * 3 : w;
+    live_.border = tool_ == core::Tool::Highlighter || tool_ == core::Tool::Censor ? 0 : core::BorderPx(w, mw, mh);
+    live_.rounded = rounded_;
+    live_.temporal = temporal_ && tool_ != core::Tool::Censor;
+    live_.pts = {p};
+    if (tool_ == core::Tool::Number) live_.number = scene_.NextNumber(c->Surface());
+    drag_ = Drag::Stroke;
+    liveDrawn_ = {};
+    liveRendered_ = 0;
+    smartDone_ = false;
+    smartAnchor_ = p;
+    if (tool_ == core::Tool::Pen) StartTimer(hwnd_, kTimerSmart, (UINT)(core::kSmartHoldSeconds * 1000));
+    if (live_.temporal) PauseInk();
+    RenderLive();
+}
+
+void App::PointerMove(Canvas* c, const std::vector<Pt>& pts) {
+    if (pts.empty()) return;
+    if (drag_ == Drag::None || c != dragCanvas_) {
+        PointerHover(c, pts.back());
+        return;
+    }
+    Pt p = pts.back();
+    switch (drag_) {
+    case Drag::Stroke: {
+        if (smartDone_) break;  // ya convertido en forma: queda fijo hasta soltar
+        bool shift = ShiftDown();
+        Pt first = live_.pts.front();
+        switch (live_.tool) {
+        case core::Tool::Rect:
+        case core::Tool::Ellipse:
+        case core::Tool::Censor:
+            live_.pts = {first, shift ? core::SnapSquare(first, p) : p};
+            break;
+        case core::Tool::Line:
+            live_.pts = {first, shift ? core::SnapAngle(first, p) : p};
+            break;
+        case core::Tool::Number:
+            if (core::Dist(first, p) > core::NumberRadius(live_.width)) live_.pts = {first, shift ? core::SnapAngle(first, p) : p};
+            else live_.pts = {first};
+            break;
+        case core::Tool::Arrow:
+            if (shift) {
+                live_.pts = {first, core::SnapAngle(first, p)};
+            } else {
+                for (Pt q : pts)
+                    if (core::AcceptPoint(live_.pts, q, 2.f)) live_.pts.push_back(q);
+            }
+            break;
+        default:  // lápiz y subrayador
+            if (shift) {
+                live_.pts = {first, core::SnapAngle(first, p)};
+            } else {
+                for (Pt q : pts)
+                    if (core::AcceptPoint(live_.pts, q, 1.f)) live_.pts.push_back(q);
+                // Forma inteligente: el reloj vuelve a empezar cada vez que el cursor se mueve.
+                if (live_.tool == core::Tool::Pen && core::Dist(p, smartAnchor_) > core::kSmartStillPx) {
+                    smartAnchor_ = p;
+                    StartTimer(hwnd_, kTimerSmart, (UINT)(core::kSmartHoldSeconds * 1000));
+                }
+            }
+            break;
+        }
+        if (!renderPending_) {
+            renderPending_ = true;
+            PostMessageW(hwnd_, WM_APP_RENDER, 0, 0);
+        }
+        break;
+    }
+    case Drag::Move:
+    case Drag::Resize: {
+        std::vector<Stroke> moved = before_;
+        if (drag_ == Drag::Move) {
+            for (Stroke& s : moved) core::MoveStroke(s, p - dragStart_);
+        } else {
+            Box b = selStartBox_;
+            if (handle_ == 0 || handle_ == 2) b.l = p.x;
+            else b.r = p.x;
+            if (handle_ == 0 || handle_ == 1) b.t = p.y;
+            else b.b = p.y;
+            if (b.r - b.l < 8 && b.r - b.l > -8) break;
+            if (b.b - b.t < 8 && b.b - b.t > -8) break;
+            for (Stroke& s : moved) core::ScaleStroke(s, selStartBox_, b);
+        }
+        std::vector<core::Change> ch;
+        scene_.Preview(moved, &ch);
+        Apply(ch);
+        RenderOverlay();
+        g_gfx.Commit();
+        break;
+    }
+    case Drag::Band:
+        band_ = core::Normalized(dragStart_, p);
+        RenderOverlay();
+        g_gfx.Commit();
+        break;
+    case Drag::Crop: {
+        band_ = core::Normalized(dragStart_, p);
+        RECT r = c->Rect();
+        if (cropFrame_)
+            cropFrame_->SetRect({r.left + (LONG)band_.l, r.top + (LONG)band_.t, r.left + (LONG)band_.r, r.top + (LONG)band_.b});
+        break;
+    }
+    case Drag::Erase:
+        for (Pt q : pts) {
+            EraseAt(c, dragLast_, q);
+            dragLast_ = q;
+        }
+        break;
+    default:
+        break;
+    }
+    dragLast_ = p;
+}
+
+void App::PointerUp(Canvas* c) {
+    if (drag_ == Drag::None || c != dragCanvas_) return;
+    Drag d = drag_;
+    drag_ = Drag::None;
+    dragCanvas_ = nullptr;
+    switch (d) {
+    case Drag::Stroke:
+        FinishStroke(c);
+        break;
+    case Drag::Move:
+    case Drag::Resize:
+        if (core::Dist(dragStart_, dragLast_) >= 1) scene_.RecordModify(before_);
+        before_.clear();
+        AfterHistoryChange();
+        break;
+    case Drag::Band: {
+        if (core::Dist(dragStart_, dragLast_) > kClickSlop) selected_ = scene_.InBox(c->Surface(), band_);
+        band_ = {};
+        RenderOverlay();
+        g_gfx.Commit();
+        if (bar_) bar_->Refresh();
+        break;
+    }
+    case Drag::Erase:
+        if (erased_ > 1) scene_.MergeLast(erased_);  // un arrastre del borrador se deshace de una vez
+        erased_ = 0;
+        AfterHistoryChange();
+        break;
+    case Drag::Crop: {
+        cropArmed_ = false;
+        if (cropFrame_) cropFrame_->Hide();
+        Box b = band_;
+        band_ = {};
+        UpdateCursor();
+        RECT r = c->Rect();
+        RECT crop = {r.left + (LONG)b.l, r.top + (LONG)b.t, r.left + (LONG)std::ceil(b.r), r.top + (LONG)std::ceil(b.b)};
+        if (crop.right - crop.left >= 4 && crop.bottom - crop.top >= 4)
+            CaptureToClipboard(MonitorFromWindow(c->Hwnd(), MONITOR_DEFAULTTONEAREST), crop);
+        break;
+    }
+    default:
+        break;
+    }
+    if (leaveAfterStroke_) {
+        leaveAfterStroke_ = false;
+        LeaveDraw();
+    }
+}
+
+void App::FinishStroke(Canvas* c) {
+    StopTimer(hwnd_, kTimerSmart);
+    renderPending_ = false;
+    c->ClearLive();
+    liveDrawn_ = {};
+    bool valid = !live_.pts.empty();
+    auto spread = [&](float min) {
+        return live_.pts.size() >= 2 && (std::fabs(live_.pts.front().x - live_.pts.back().x) >= min ||
+                                         std::fabs(live_.pts.front().y - live_.pts.back().y) >= min);
+    };
+    switch (live_.tool) {
+    case core::Tool::Arrow: valid = core::Dist(live_.pts.front(), live_.pts.back()) >= 4; break;
+    case core::Tool::Line: valid = spread(3); break;
+    case core::Tool::Rect:
+    case core::Tool::Ellipse:
+    case core::Tool::Censor: valid = spread(3); break;
+    default: break;
+    }
+    std::vector<core::Change> ch;
+    if (valid) {
+        if (smartDone_) {
+            // Primero el trazo original y luego la forma: Ctrl+Z recupera lo dibujado a mano.
+            Stroke orig = live_;
+            orig.tool = core::Tool::Pen;
+            orig.pts = smartOrig_;
+            uint32_t id = scene_.Add(orig, nullptr);
+            scene_.Replace(id, live_, &ch);
+        } else {
+            scene_.Add(live_, &ch);
+        }
+        Apply(ch);  // en el mismo Commit que borra la capa del trazo en curso: sin parpadeo
+    }
+    if (live_.temporal) ResumeInk();
+    live_.pts.clear();
+    smartDone_ = false;
+    AfterHistoryChange();
+}
+
+void App::RenderLive() {
+    renderPending_ = false;
+    if (drag_ != Drag::Stroke || !dragCanvas_) return;
+    Box dirty;
+    bool incremental = (live_.tool == core::Tool::Pen || live_.tool == core::Tool::Highlighter) && live_.pts.size() > 2 &&
+                       liveRendered_ >= 2 && liveRendered_ <= live_.pts.size();
+    if (incremental) {
+        // Solo cambia el final: los últimos puntos (el suavizado depende de los vecinos).
+        size_t from = liveRendered_ > 3 ? liveRendered_ - 3 : 0;
+        std::vector<Pt> tail(live_.pts.begin() + from, live_.pts.end());
+        dirty = core::Inflate(core::Bounds(tail), live_.width / 2 + live_.border + 2);
+    } else {
+        dirty = core::Union(liveDrawn_, core::StrokeBounds(live_));
+    }
+    liveRendered_ = live_.pts.size();
+    liveDrawn_ = core::Union(liveDrawn_, dirty);
+    const Stroke& s = live_;
+    dragCanvas_->DrawLive(dirty, [&](ID2D1DeviceContext* dc) { DrawStroke(dc, s); });
+    g_gfx.Commit();
+    DwmFlush();  // como mucho un pintado por fotograma
+}
+
+void App::OnSmartTimer() {
+    StopTimer(hwnd_, kTimerSmart);
+    if (drag_ != Drag::Stroke || live_.tool != core::Tool::Pen || smartDone_) return;
+    core::Shape sh;
+    if (!core::RecognizeShape(live_.pts, &sh)) return;
+    smartOrig_ = live_.pts;
+    live_.tool = sh.tool;
+    live_.pts = {sh.a, sh.b};
+    smartDone_ = true;
+    liveRendered_ = 0;
+    RenderLive();
+}
+
+// ---------------------------------------------------------------- selección
+
+Box App::SelectionBox() const {
+    Box b;
+    for (uint32_t id : selected_)
+        if (const Stroke* s = scene_.Find(id)) b = core::Union(b, core::StrokeBounds(*s));
+    return b;
+}
+
+int App::HandleAt(Pt p) const {
+    if (selected_.empty()) return -1;
+    Box b = SelectionBox();
+    Pt corners[4] = {{b.l, b.t}, {b.r, b.t}, {b.l, b.b}, {b.r, b.b}};
+    for (int i = 0; i < 4; ++i)
+        if (core::Dist(p, corners[i]) <= 10) return i;
+    return -1;
+}
+
+void App::ClearSelection() {
+    if (selected_.empty() && band_.Empty()) return;
+    selected_.clear();
+    band_ = {};
+    RenderOverlay();
+    g_gfx.Commit();
+}
+
+void App::DeleteSelection() {
+    std::vector<core::Change> ch;
+    if (scene_.RemoveIds(selected_, &ch)) Apply(ch);
+    selected_.clear();
+    RenderOverlay();
+    AfterHistoryChange();
+}
+
+void App::DuplicateSelection() {
+    std::vector<Stroke> copies;
+    for (uint32_t id : selected_)
+        if (const Stroke* s = scene_.Find(id)) {
+            copies.push_back(*s);
+            core::MoveStroke(copies.back(), {24, 24});
+            if (copies.back().tool == core::Tool::Number) copies.back().number = scene_.NextNumber(s->surface) + (int)copies.size() - 1;
+        }
+    if (copies.empty()) return;
+    std::vector<core::Change> ch;
+    selected_ = scene_.AddMany(std::move(copies), &ch);
+    Apply(ch);
+    AfterHistoryChange();
+}
+
+void App::RecolorSelection() {
+    std::vector<Stroke> changed;
+    for (uint32_t id : selected_)
+        if (const Stroke* s = scene_.Find(id))
+            if (s->tool != core::Tool::Censor && s->color != Color()) {
+                changed.push_back(*s);
+                changed.back().color = Color();
+            }
+    std::vector<core::Change> ch;
+    if (scene_.Modify(changed, &ch)) Apply(ch);
+    AfterHistoryChange();
+}
+
+void App::RenderOverlay() {
+    static Box drawn;
+    static Canvas* drawnOn = nullptr;
+    Canvas* c = editing_ ? textCanvas_ : selSurface_ >= 0 ? CanvasFor(selSurface_) : nullptr;
+    if (drag_ == Drag::Stroke) return;  // la capa la usa el trazo en curso
+    if (drawnOn && (drawnOn != c || !CanvasCount())) {
+        bool alive = false;
+        for (Monitor& m : monitors_) alive |= m.canvas.get() == drawnOn;
+        if (alive) drawnOn->ClearLive();
+        drawn = {};
+        drawnOn = nullptr;
+    }
+    if (!c) return;
+    Box nb;
+    Box sel = SelectionBox();
+    D2D1_RECT_F caret{};
+    if (editing_) {
+        text_.text = edit_.Text();
+        MeasureText(text_);
+        caret = CaretRect(text_, edit_.Caret());
+        nb = core::Union(core::Inflate(core::StrokeBounds(text_), 6), {caret.left - 2, caret.top - 2, caret.right + 2, caret.bottom + 2});
+    } else {
+        if (!sel.Empty()) nb = core::Inflate(sel, 10);
+        if (!band_.Empty()) nb = core::Union(nb, core::Inflate(band_, 4));
+    }
+    if (nb.Empty()) {
+        if (!drawn.Empty()) c->ClearLive();
+        drawn = {};
+        drawnOn = c;
+        return;
+    }
+    Box dirty = core::Union(drawn, nb);
+    bool editing = editing_;
+    Box band = band_;
+    bool handles = tool_ == core::Tool::Select;
+    c->DrawLive(dirty, [&](ID2D1DeviceContext* dc) {
+        if (editing) {
+            Stroke t = text_;
+            t.id = 0;
+            DrawStroke(dc, t);
+            Com<ID2D1SolidColorBrush> b;
+            dc->CreateSolidColorBrush(D2D1::ColorF(0, 0, 0, 0), b.put());
+            if (b) {
+                uint32_t col = t.background ? t.color : ContrastColor(t.color) | 0xFF000000;
+                b->SetColor(D2D1::ColorF(((col >> 16) & 255) / 255.f, ((col >> 8) & 255) / 255.f, (col & 255) / 255.f));
+                D2D1_RECT_F outer = {caret.left - 1, caret.top - 1, caret.right + 1, caret.bottom + 1};
+                dc->FillRectangle(outer, b.get());
+                b->SetColor(D2D1::ColorF(((t.color >> 16) & 255) / 255.f, ((t.color >> 8) & 255) / 255.f, (t.color & 255) / 255.f));
+                dc->FillRectangle(caret, b.get());
+            }
+            return;
+        }
+        if (!sel.Empty()) DrawSelectionFrame(dc, sel, handles);
+        if (!band.Empty()) DrawSelectionFrame(dc, band, false);
+    });
+    drawn = nb;
+    drawnOn = c;
+}
+
+// ---------------------------------------------------------------- borrador
+
+void App::EraseAt(Canvas* c, Pt a, Pt b) {
+    float r = std::max(8.f, WidthPxFor(c->Surface()) * 1.5f);
+    int n = std::max(1, (int)(core::Dist(a, b) / 4));
+    std::vector<core::Change> ch;
+    for (int i = 0; i <= n; ++i) {
+        Pt q = a + (b - a) * ((float)i / n);
+        // La censura no se borra al pasar: solo seleccionándola y suprimiéndola, o con «Borrar todo» confirmado.
+        uint32_t id = scene_.HitTest(c->Surface(), q, r, false);
+        if (id && scene_.RemoveIds({id}, &ch)) ++erased_;
+    }
+    if (ch.empty()) return;
+    Apply(ch);
+    g_gfx.Commit();
+}
+
+// ---------------------------------------------------------------- texto
+
+void App::StartText(Canvas* c, Pt p, uint32_t existing) {
+    ClearSelection();
+    int surface = c->Surface();
+    textMerge_ = 0;
+    if (existing) {
+        // Editar un texto: sale del documento mientras se escribe y vuelve al terminar, en una sola acción.
+        text_ = *scene_.Find(existing);
+        edit_.Set(text_.text);
+        std::vector<core::Change> ch;
+        scene_.RemoveIds({existing}, &ch);
+        Apply(ch);
+        textMerge_ = 1;
+    } else {
+        text_ = Stroke{};
+        text_.tool = core::Tool::Text;
+        text_.surface = surface;
+        text_.color = Color();
+        text_.fontSize = FontPxFor(surface);
+        text_.border = core::BorderPx(WidthPxFor(surface), c->Width(), c->Height());
+        text_.mono = textMono_;
+        text_.background = textBackground_;
+        text_.temporal = temporal_;
+        text_.pts = {{p.x, p.y - text_.fontSize * 0.65f}};
+        edit_.Set(L"");
+    }
+    text_.id = 0;
+    editing_ = true;
+    textCanvas_ = c;
+    if (text_.temporal) PauseInk();
+    RenderOverlay();
+    g_gfx.Commit();
+    UpdateCursor();
+}
+
+void App::FinishText() {
+    if (!editing_) return;
+    editing_ = false;
+    std::wstring t = edit_.Text();
+    while (!t.empty() && (t.back() == L' ' || t.back() == L'\n')) t.pop_back();
+    RenderOverlay();  // borra el texto en edición de la capa del trazo en curso
+    textCanvas_ = nullptr;
+    std::vector<core::Change> ch;
+    bool added = false;
+    if (t.find_first_not_of(L" \n") != std::wstring::npos) {
+        text_.text = t;
+        MeasureText(text_);
+        scene_.Add(text_, &ch);
+        added = true;
+    }
+    if (textMerge_ && added) scene_.MergeLast(2);
+    textMerge_ = 0;
+    Apply(ch);
+    if (text_.temporal) ResumeInk();
+    AfterHistoryChange();
+    UpdateCursor();
+}
+
+bool App::Char(wchar_t ch) {
+    if (!editing_) return false;
+    if (ch == 8 || ch == 127 || ch == 27) return true;  // los gestiona Key
+    if (ch == 10) {                                       // Ctrl+Intro: terminar
+        FinishText();
+        return true;
+    }
+    if (ch < 32 && ch != 13 && ch != 9) return true;
+    edit_.Insert(ch);
+    RenderOverlay();
+    g_gfx.Commit();
+    return true;
+}
+
+// ---------------------------------------------------------------- láser
+
+void App::PointerHover(Canvas* c, Pt p) {
+    if (!Drawing() || c->Surface() != drawSurface_) return;
+    if (tool_ == core::Tool::Select) SetCursor(Cursor());
+    if (tool_ != core::Tool::Laser) return;
+    if (laserCanvas_ && laserCanvas_ != c) ClearLaserTrail();
+    laserCanvas_ = c;
+    laser_.push_back({p, NowSeconds()});
+    if (!laserPending_) {
+        laserPending_ = true;
+        PostMessageW(hwnd_, WM_APP_LASER, 0, 0);
+    }
+}
+
+void App::PointerLeave(Canvas* c) {
+    if (c == laserCanvas_) {
+        ClearLaserTrail();
+        g_gfx.Commit();
+    }
+}
+
+void App::RenderLaser() {
+    laserPending_ = false;
+    if (!laserCanvas_ || laser_.empty()) return;
+    double now = NowSeconds();
+    // Se apagan los puntos viejos; la punta se queda mientras el cursor esté encima.
+    size_t drop = 0;
+    while (drop + 1 < laser_.size() && now - laser_[drop].t > kLaserLife) ++drop;
+    if (laser_.size() - drop > 400) drop = laser_.size() - 400;
+    laser_.erase(laser_.begin(), laser_.begin() + drop);
+    float w = std::max(5.f, WidthPxFor(laserCanvas_->Surface()) * 1.3f);
+    Box nb = LaserBounds(laser_, w);
+    Box dirty = core::Union(laserDrawn_, nb);
+    uint32_t color = Color();
+    const std::vector<LaserPoint>& trail = laser_;
+    laserCanvas_->DrawLaser(dirty, [&](ID2D1DeviceContext* dc) { DrawLaser(dc, trail, now, color, w); });
+    laserDrawn_ = nb;
+    g_gfx.Commit();
+    if (laser_.size() > 1) {  // queda estela por apagar: otro fotograma
+        DwmFlush();
+        laserPending_ = true;
+        PostMessageW(hwnd_, WM_APP_LASER, 0, 0);
+    }
+}
+
+void App::ClearLaserTrail() {
+    laser_.clear();
+    laserDrawn_ = {};
+    if (laserCanvas_) {
+        for (Monitor& m : monitors_)
+            if (m.canvas.get() == laserCanvas_) laserCanvas_->ClearLaser();
+    }
+    laserCanvas_ = nullptr;
+}
+
+// ---------------------------------------------------------------- foco
+
+float App::FocusDiameterPx(int surface) const {
+    for (const Monitor& m : monitors_)
+        if (m.surface == surface)
+            return focusSizeRef_ / core::ScaleTo720(m.rect.right - m.rect.left, m.rect.bottom - m.rect.top);
+    return focusSizeRef_ * 1.5f;
+}
+
+void App::SetRawInput(bool on) {
+    if (on == rawInput_) return;
+    // Solo el ratón, y solo mientras el foco está puesto: nunca el teclado.
+    RAWINPUTDEVICE rid{0x01, 0x02, (DWORD)(on ? RIDEV_INPUTSINK : RIDEV_REMOVE), on ? hwnd_ : nullptr};
+    if (RegisterRawInputDevices(&rid, 1, sizeof rid)) rawInput_ = on;
+    else Log("RegisterRawInputDevices falló: %lu", GetLastError());
+}
+
+void App::SetFocus(bool on) {
+    if (on == focusOn_) return;
+    focusOn_ = on;
+    if (on) {
+        SetRawInput(true);
+        focusSurface_ = -1;
+        FollowFocus();
+    } else {
+        SetRawInput(false);
+        if (Canvas* c = CanvasFor(focusSurface_)) c->HideFocus();
+        focusSurface_ = -1;
+        ReleaseIdleCanvases();
+        g_gfx.Commit();
+    }
+    if (bar_) bar_->Refresh();
+}
+
+void App::SetFocusRect(bool rect) {
+    focusRect_ = rect;
+    UpdateFocusShape();
+    SaveSettings();
+    if (bar_) bar_->Refresh();
+}
+
+void App::UpdateFocusShape() {
+    if (!focusOn_) return;
+    focusSurface_ = -1;  // se rehace con el tamaño o la forma nuevos
+    FollowFocus();
+}
+
+void App::FollowFocus() {
+    focusPending_ = false;
+    if (!focusOn_) return;
+    POINT p;
+    GetCursorPos(&p);
+    Monitor* m = MonitorAt(p);
+    if (!m) return;
+    if (m->surface != focusSurface_) {
+        if (Canvas* old = CanvasFor(focusSurface_)) old->HideFocus();
+        focusSurface_ = m->surface;
+        Canvas* c = EnsureCanvas(*m);
+        if (!c) return;
+        float d = FocusDiameterPx(m->surface);
+        c->ShowFocus(focusRect_, focusRect_ ? d * 1.6f : d, d);
+        ReleaseIdleCanvases();
+    }
+    Canvas* c = CanvasFor(focusSurface_);
+    if (!c) return;
+    c->MoveFocus(c->ToLocal(p));
+    g_gfx.Commit();
+    DwmFlush();  // como mucho una vez por fotograma
+}
+
+// ---------------------------------------------------------------- menú radial
+
+void App::RightDown(Canvas* c, POINT screen) {
+    if (!Drawing() || c->Surface() != drawSurface_ || drag_ != Drag::None || !radial_) return;
+    if (editing_) FinishText();
+    if (bar_) bar_->CloseTransient();
+    radialGesture_ = true;
+    radialOrigin_ = screen;
+    radial_->Open(screen, true);
+}
+
+void App::RightMove(POINT screen) {
+    if (radialGesture_ && radial_) radial_->HoverAt(screen);
+}
+
+void App::RightUp(POINT screen) {
+    if (!radialGesture_ || !radial_) return;
+    radialGesture_ = false;
+    radial_->ReleaseAt(screen);
+}
+
+void App::RightCancel() { radialGesture_ = false; }
+
+// ---------------------------------------------------------------- copiar
+
+void App::CopyScreen(bool crop) {
+    if (crop) {
+        if (!Drawing()) ToggleDraw();
+        if (!Drawing()) return;
+        if (editing_) FinishText();
+        ClearSelection();
+        cropArmed_ = true;
+        UpdateCursor();
+        Notify(Tx(S::CropHint), 3000);
+        return;
+    }
+    HMONITOR mon;
+    if (Monitor* m = Drawing() ? MonitorFor(drawSurface_) : nullptr) {
+        mon = m->handle;
+    } else {
+        POINT p;
+        GetCursorPos(&p);
+        mon = MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST);
+    }
+    MONITORINFO mi{};
+    mi.cbSize = sizeof mi;
+    GetMonitorInfoW(mon, &mi);
+    CaptureToClipboard(mon, mi.rcMonitor);
+}
+
+bool App::CaptureToClipboard(HMONITOR, RECT r) {
+    // Ni la selección ni el texto a medio escribir salen en la copia: la capa del trazo en curso se vacía antes.
+    for (Monitor& m : monitors_)
+        if (m.canvas) m.canvas->ClearLive();
+    g_gfx.Commit();
+    DwmFlush();
+    DwmFlush();
+    int w = r.right - r.left, h = r.bottom - r.top;
+    bool ok = false;
+    // Copia de GDI: compone lo que se ve, deja fuera las ventanas privadas y no crea otro dispositivo gráfico.
+    BITMAPINFO bi{};
+    bi.bmiHeader.biSize = sizeof bi.bmiHeader;
+    bi.bmiHeader.biWidth = w;
+    bi.bmiHeader.biHeight = -h;
+    bi.bmiHeader.biPlanes = 1;
+    bi.bmiHeader.biBitCount = 32;
+    void* bits = nullptr;
+    HDC screen = GetDC(nullptr);
+    HDC mem = CreateCompatibleDC(screen);
+    HBITMAP dib = CreateDIBSection(screen, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
+    if (dib && mem) {
+        HGDIOBJ old = SelectObject(mem, dib);
+        ok = BitBlt(mem, 0, 0, w, h, screen, r.left, r.top, SRCCOPY | CAPTUREBLT);
+        SelectObject(mem, old);
+    }
+    ReleaseDC(nullptr, screen);
+    if (mem) DeleteDC(mem);
+    if (ok) {
+        auto* px = (uint32_t*)bits;
+        for (size_t i = 0; i < (size_t)w * h; ++i) px[i] |= 0xFF000000;
+        ok = false;
+        for (int tries = 0; tries < 10 && !ok; ++tries) {
+            ok = OpenClipboard(hwnd_);
+            if (!ok) Sleep(20);
+        }
+    }
+    if (ok) {
+        EmptyClipboard();
+        // Imagen de mapa de bits (de abajo arriba, como espera la mayoría de programas)...
+        size_t stride = (size_t)w * 4;
+        HGLOBAL g = GlobalAlloc(GMEM_MOVEABLE, sizeof(BITMAPINFOHEADER) + stride * h);
+        if (g) {
+            auto* dst = (BYTE*)GlobalLock(g);
+            BITMAPINFOHEADER hdr = bi.bmiHeader;
+            hdr.biHeight = h;
+            hdr.biCompression = BI_RGB;
+            hdr.biSizeImage = (DWORD)(stride * h);
+            memcpy(dst, &hdr, sizeof hdr);
+            for (int y = 0; y < h; ++y) memcpy(dst + sizeof hdr + stride * (h - 1 - y), (BYTE*)bits + stride * y, stride);
+            GlobalUnlock(g);
+            if (!SetClipboardData(CF_DIB, g)) GlobalFree(g);
+        }
+        // ...y PNG, que conservan mejor los chats.
+        Com<IWICImagingFactory> wic;
+        Com<IStream> stream;
+        if (SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, __uuidof(IWICImagingFactory),
+                                       (void**)wic.put())) &&
+            SUCCEEDED(CreateStreamOnHGlobal(nullptr, FALSE, stream.put()))) {
+            Com<IWICBitmapEncoder> enc;
+            Com<IWICBitmapFrameEncode> frame;
+            WICPixelFormatGUID fmt = GUID_WICPixelFormat32bppBGRA;
+            bool png = SUCCEEDED(wic->CreateEncoder(GUID_ContainerFormatPng, nullptr, enc.put())) &&
+                       SUCCEEDED(enc->Initialize(stream.get(), WICBitmapEncoderNoCache)) &&
+                       SUCCEEDED(enc->CreateNewFrame(frame.put(), nullptr)) && SUCCEEDED(frame->Initialize(nullptr)) &&
+                       SUCCEEDED(frame->SetSize(w, h)) && SUCCEEDED(frame->SetPixelFormat(&fmt)) &&
+                       IsEqualGUID(fmt, GUID_WICPixelFormat32bppBGRA) &&
+                       SUCCEEDED(frame->WritePixels(h, (UINT)stride, (UINT)(stride * h), (BYTE*)bits)) &&
+                       SUCCEEDED(frame->Commit()) && SUCCEEDED(enc->Commit());
+            HGLOBAL hg = nullptr;
+            if (png && SUCCEEDED(GetHGlobalFromStream(stream.get(), &hg)) && hg) {
+                if (!SetClipboardData(RegisterClipboardFormatW(L"PNG"), hg)) GlobalFree(hg);
+            } else if (SUCCEEDED(GetHGlobalFromStream(stream.get(), &hg)) && hg) {
+                GlobalFree(hg);
+            }
+        }
+        CloseClipboard();
+    }
+    if (dib) DeleteObject(dib);
+    RenderOverlay();
+    g_gfx.Commit();
+    Notify(Tx(ok ? S::Copied : S::CopyFailed), 2500);
+    Log(ok ? "Copiado al portapapeles (%dx%d)" : "No se pudo copiar (%dx%d)", w, h);
+    return ok;
+}
+
+// ---------------------------------------------------------------- cursor y teclado
+
+HCURSOR App::Cursor() {
+    if (cropArmed_) return LoadCursorW(nullptr, IDC_CROSS);
+    switch (tool_) {
+    case core::Tool::Text:
+        return LoadCursorW(nullptr, IDC_IBEAM);
+    case core::Tool::Laser:
+        return nullptr;  // la punta del láser hace de puntero
+    case core::Tool::Censor:
+        return LoadCursorW(nullptr, IDC_CROSS);
+    case core::Tool::Select: {
+        POINT p;
+        GetCursorPos(&p);
+        if (Canvas* c = CanvasFor(drawSurface_)) {
+            Pt lp = c->ToLocal(p);
+            int h = HandleAt(lp);
+            if (h == 0 || h == 3) return LoadCursorW(nullptr, IDC_SIZENWSE);
+            if (h == 1 || h == 2) return LoadCursorW(nullptr, IDC_SIZENESW);
+            Box b = SelectionBox();
+            if (selSurface_ == drawSurface_ && !b.Empty() && Inside(b, lp)) return LoadCursorW(nullptr, IDC_SIZEALL);
+            if (scene_.HitTest(drawSurface_, lp, 6)) return LoadCursorW(nullptr, IDC_HAND);
+        }
+        return LoadCursorW(nullptr, IDC_ARROW);
+    }
+    default:
+        if (!cursor_) UpdateCursor();
+        return cursor_ ? cursor_ : LoadCursorW(nullptr, IDC_CROSS);
+    }
+}
+
+void App::UpdateCursor() {
+    int surface = Drawing() ? drawSurface_ : 0;
+    float w = WidthPxFor(surface);
+    float d = tool_ == core::Tool::Highlighter ? w * 3 : tool_ == core::Tool::Eraser ? std::max(16.f, w * 3) : w;
+    uint32_t color = tool_ == core::Tool::Eraser ? 0xFFFFFFFF : Color();
+    int key = (int)std::lround(d * 4) * 1000 + colorIndex_ * 10 + (tool_ == core::Tool::Eraser ? 7 : 0);
+    if (key != cursorKey_ || !cursor_) {
+        HCURSOR old = cursor_;
+        cursor_ = MakeWidthCursor(d, color);
+        cursorKey_ = key;
+        if (old) DestroyCursor(old);
+    }
+    if (Drawing()) {
+        POINT p;
+        GetCursorPos(&p);
+        Canvas* c = CanvasFor(drawSurface_);
+        if (c && WindowFromPoint(p) == c->Hwnd()) SetCursor(Cursor());
+    }
+}
+
+bool App::Key(UINT vk) {
+    bool ctrl = CtrlDown(), shift = ShiftDown();
+    if (editing_) {
+        switch (vk) {
+        case VK_ESCAPE: FinishText(); return true;
+        case VK_BACK: edit_.Backspace(ctrl); break;
+        case VK_DELETE: edit_.Delete(ctrl); break;
+        case VK_LEFT: edit_.Left(ctrl); break;
+        case VK_RIGHT: edit_.Right(ctrl); break;
+        case VK_UP: edit_.Up(); break;
+        case VK_DOWN: edit_.Down(); break;
+        case VK_HOME: edit_.Home(); break;
+        case VK_END: edit_.End(); break;
+        case 'V':
+            if (!ctrl || GetKeyState(VK_MENU) < 0) return false;  // AltGr no es Ctrl
+            if (OpenClipboard(hwnd_)) {
+                if (HANDLE hd = GetClipboardData(CF_UNICODETEXT)) {
+                    if (auto* t = (const wchar_t*)GlobalLock(hd)) {
+                        edit_.Insert(std::wstring(t));
+                        GlobalUnlock(hd);
+                    }
+                }
+                CloseClipboard();
+            }
+            break;
+        default:
+            return false;  // las letras llegan por WM_CHAR
+        }
+        RenderOverlay();
+        g_gfx.Commit();
+        return true;
+    }
+    if (GetKeyState(VK_MENU) < 0) return false;  // Alt y AltGr no son atajos de la pizarra
+    switch (vk) {
+    case VK_ESCAPE:
+        // Cierra lo que esté abierto; si no hay nada, vuelve al ratón.
+        if (radial_ && radial_->Visible()) radial_->Close();
+        else if (bar_ && bar_->menu.Visible()) bar_->menu.Close();
+        else if (cropArmed_) {
+            cropArmed_ = false;
+            UpdateCursor();
+        } else if (!selected_.empty()) ClearSelection();
+        else if (focusOn_) SetFocus(false);
+        else LeaveDraw();
+        return true;
+    case 'Z':
+        if (ctrl) Undo();
+        return ctrl;
+    case 'Y':
+        if (ctrl) Redo();
+        return ctrl;
+    case 'D':
+        if (ctrl) DuplicateSelection();
+        return ctrl;
+    case VK_DELETE:
+        if (!selected_.empty()) DeleteSelection();
+        else ClearAll();
+        return true;
+    }
+    if (ctrl) {
+        if (vk == 'C') {
+            CopyScreen(shift);
+            return true;
+        }
+        return false;
+    }
+    static const struct {
+        UINT vk;
+        core::Tool tool;
+    } keys[] = {{'1', core::Tool::Pen},     {'2', core::Tool::Highlighter}, {'3', core::Tool::Arrow},  {'4', core::Tool::Rect},
+                {'5', core::Tool::Number},  {'6', core::Tool::Focus},       {'O', core::Tool::Ellipse}, {'N', core::Tool::Line},
+                {'X', core::Tool::Text},    {'E', core::Tool::Eraser},      {'V', core::Tool::Select}, {'L', core::Tool::Laser},
+                {'C', core::Tool::Censor}};
+    for (const auto& k : keys)
+        if (vk == k.vk || (k.vk >= '1' && k.vk <= '6' && vk == VK_NUMPAD1 + (k.vk - '1'))) {
+            if (k.tool == core::Tool::Focus && focusOn_) SetFocusRect(!focusRect_);  // 6 otra vez: círculo o rectángulo
+            else SetTool(k.tool, false);
+            return true;
+        }
+    if (vk == 'T') {
+        SetTemporal(!temporal_);
+        return true;
+    }
+    return false;
+}

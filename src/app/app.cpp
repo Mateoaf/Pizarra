@@ -8,6 +8,7 @@
 #include <cstdio>
 
 #include "app/bar.h"
+#include "app/radial.h"
 #include "app/canvas.h"
 #include "app/gfx.h"
 #include "app/icons.h"
@@ -26,15 +27,13 @@ const uint32_t kPalette[6] = {0xFFFFD60A, 0xFF00D8FF, 0xFF3DDC5A, 0xFFFF8A00, 0x
 
 namespace {
 
-constexpr UINT_PTR kTimerInk = 10, kTimerPoll = 11, kTimerDisplay = 12, kTimerRecover = 13;
-constexpr UINT WM_APP_WARN = WM_APP + 4;
 constexpr UINT kTrayId = 1;
 constexpr double kTapSeconds = 0.35;  // pulsación más corta: alterna; más larga: dibujo momentáneo
 const wchar_t kMainClass[] = L"PizarraPrincipal";
 const wchar_t kRunKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 
-const char* const kHotkeyKey[] = {"", "atajo_dibujar", "atajo_ocultar", "atajo_borrar"};
-const char* const kHotkeyDefault[] = {"", "Ctrl+Alt+D", "Ctrl+Alt+H", "Ctrl+Alt+B"};
+const char* const kHotkeyKey[] = {"", "atajo_dibujar", "atajo_foco", "atajo_ocultar", "atajo_borrar"};
+const char* const kHotkeyDefault[] = {"", "Ctrl+Alt+D", "Ctrl+Alt+F", "Ctrl+Alt+H", "Ctrl+Alt+B"};
 
 UINT VirtualKey(const std::string& key) {
     if (key.size() == 1) return (UINT)(unsigned char)key[0];  // letra o dígito, en mayúsculas
@@ -46,12 +45,6 @@ std::wstring Fmt(S id, const std::wstring& arg) {
     wchar_t b[1024];
     swprintf(b, 1024, Tx(id), arg.c_str());
     return b;
-}
-
-bool ReduceAnimations() {
-    BOOL on = TRUE;
-    SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &on, 0);
-    return !on;
 }
 
 bool IsOurWindow(HWND h) {
@@ -110,6 +103,11 @@ int App::Run(const Options& opt) {
     int code = selftest_ ? RunSelfTest(opt.report) : Loop();
 
     if (Drawing()) LeaveDraw();
+    SetFocus(false);
+    if (radial_) radial_->Destroy();
+    radial_.reset();
+    if (cropFrame_) cropFrame_->Destroy();
+    cropFrame_.reset();
     for (Monitor& m : monitors_)
         if (m.canvas) m.canvas->Destroy();
     monitors_.clear();
@@ -158,6 +156,8 @@ bool App::InitGraphics() {
     bar_ = std::make_unique<Bar>();
     if (!bar_->Init()) return false;
     if (barVisible_ || selftest_) bar_->Show(true);
+    radial_ = std::make_unique<Radial>();
+    cropFrame_ = std::make_unique<CropFrame>();
     g_gfx.Commit();
     return true;
 }
@@ -167,10 +167,16 @@ void App::RecoverDevice() {
     Log("Dispositivo gráfico perdido: se reconstruye");
     bool wasDrawing = Drawing();
     HMONITOR drawMon = wasDrawing && MonitorFor(drawSurface_) ? MonitorFor(drawSurface_)->handle : nullptr;
-    if (stroking_) {
-        stroking_ = false;
-        strokeCanvas_ = nullptr;
-    }
+    drag_ = Drag::None;
+    dragCanvas_ = nullptr;
+    StopTimer(hwnd_, kTimerSmart);
+    if (editing_) FinishText();
+    ClearLaserTrail();
+    bool focus = focusOn_;
+    focusSurface_ = -1;
+    if (radial_) radial_->Destroy();
+    if (cropFrame_) cropFrame_->Destroy();
+    cropArmed_ = false;
     drawSurface_ = -1;
     for (Monitor& m : monitors_) {
         if (m.canvas) m.canvas->Destroy();
@@ -178,6 +184,8 @@ void App::RecoverDevice() {
     }
     if (bar_) bar_->DestroyAll();
     bar_.reset();
+    radial_.reset();
+    cropFrame_.reset();
     ReleaseRenderResources();
     ui::ReleaseResources();
     g_gfx.Release();
@@ -185,12 +193,16 @@ void App::RecoverDevice() {
         Log("No se han podido recrear los gráficos; se reintenta en 1 s");
         g_gfx.Release();
         bar_.reset();
+        radial_.reset();
+        cropFrame_.reset();
         StartTimer(hwnd_, kTimerRecover, 1000);
         return;
     }
     for (Monitor& m : monitors_)
         if (scene_.HasStrokes(m.surface)) EnsureCanvas(m);
     if (wasDrawing && drawMon) EnterDraw(drawMon);
+    if (focus) FollowFocus();
+    RenderOverlay();
     g_gfx.Commit();
 }
 
@@ -223,6 +235,10 @@ void App::LoadSettings() {
     rounded_ = settings_.GetBool("esquinas_redondeadas", true);
     barCollapsed_ = settings_.GetBool("barra_plegada", false);
     barVisible_ = settings_.GetBool("barra_visible", true);
+    focusRect_ = settings_.GetBool("foco_rectangular", false);
+    focusSizeRef_ = std::clamp(settings_.GetInt("foco_tamano", 240), 80, 600);
+    textMono_ = settings_.GetBool("texto_monoespaciado", false);
+    textBackground_ = settings_.GetBool("texto_fondo", false);
     ink_.Configure(std::clamp(settings_.GetDouble("tinta_segundos", 2.5), 0.3, 60.0),
                    std::clamp(settings_.GetDouble("tinta_fundido", 0.6), 0.0, 5.0));
     for (int i = 1; i < (int)HotkeyId::Count; ++i) {
@@ -244,6 +260,10 @@ void App::SaveSettings() {
     settings_.SetBool("esquinas_redondeadas", rounded_);
     settings_.SetBool("barra_plegada", barCollapsed_);
     settings_.SetBool("barra_visible", barVisible_);
+    settings_.SetBool("foco_rectangular", focusRect_);
+    settings_.SetInt("foco_tamano", focusSizeRef_);
+    settings_.SetBool("texto_monoespaciado", textMono_);
+    settings_.SetBool("texto_fondo", textBackground_);
     for (int i = 1; i < (int)HotkeyId::Count; ++i)
         if (!settings_.Has(kHotkeyKey[i])) settings_.Set(kHotkeyKey[i], core::FormatHotkey(hotkeys_[i]));
     if (!settings_.Has("idioma")) settings_.Set("idioma", lang_);
@@ -347,6 +367,9 @@ void App::OnHotkey(HotkeyId id) {
         polling_ = true;
         StartTimer(hwnd_, kTimerPoll, 30);
         break;
+    case HotkeyId::Focus:
+        SetFocus(!focusOn_);
+        break;
     case HotkeyId::Hide:
         SetHidden(!hidden_);
         break;
@@ -364,7 +387,7 @@ void App::PollMomentary() {
     StopTimer(hwnd_, kTimerPoll);
     polling_ = false;
     if (!Drawing() || NowSeconds() - hotkeyDownAt_ < kTapSeconds) return;  // pulsación corta: se queda dibujando
-    if (stroking_) leaveAfterStroke_ = true;
+    if (drag_ != Drag::None) leaveAfterStroke_ = true;
     else LeaveDraw();
 }
 
@@ -404,8 +427,15 @@ void App::RefreshMonitors() {
     monitors_ = std::move(next);
     if (Drawing() && (!MonitorFor(drawSurface_) || !MonitorFor(drawSurface_)->canvas)) {
         drawSurface_ = -1;
-        stroking_ = false;
-        strokeCanvas_ = nullptr;
+        drag_ = Drag::None;
+        dragCanvas_ = nullptr;
+    }
+    if (editing_ && !CanvasFor(text_.surface)) editing_ = false;
+    selected_.clear();
+    ClearLaserTrail();
+    if (focusOn_) {
+        focusSurface_ = -1;
+        FollowFocus();
     }
     for (Monitor& m : monitors_)
         if (scene_.HasStrokes(m.surface)) EnsureCanvas(m);
@@ -427,6 +457,11 @@ App::Monitor* App::MonitorAt(POINT p) {
     return nullptr;
 }
 
+Canvas* App::CanvasFor(int surface) {
+    Monitor* m = MonitorFor(surface);
+    return m ? m->canvas.get() : nullptr;
+}
+
 Canvas* App::EnsureCanvas(Monitor& m) {
     if (m.canvas) return m.canvas.get();
     auto c = std::make_unique<Canvas>();
@@ -443,7 +478,9 @@ Canvas* App::EnsureCanvas(Monitor& m) {
 void App::ReleaseIdleCanvases() {
     // Sin anotaciones y en modo ratón, el lienzo se destruye y libera sus texturas.
     for (Monitor& m : monitors_)
-        if (m.canvas && m.surface != drawSurface_ && !scene_.HasStrokes(m.surface)) {
+        if (m.canvas && m.surface != drawSurface_ && !scene_.HasStrokes(m.surface) &&
+            !(focusOn_ && m.surface == focusSurface_) && m.canvas.get() != laserCanvas_ &&
+            !(editing_ && m.canvas.get() == textCanvas_)) {
             m.canvas->Destroy();
             m.canvas.reset();
         }
@@ -510,8 +547,14 @@ void App::EnterDraw(HMONITOR h) {
 
 void App::LeaveDraw() {
     if (!Drawing()) return;
-    if (stroking_) PointerUp(strokeCanvas_);
+    if (drag_ != Drag::None && dragCanvas_) PointerUp(dragCanvas_);
     leaveAfterStroke_ = false;
+    if (editing_) FinishText();
+    if (radial_) radial_->Close();
+    radialGesture_ = false;
+    cropArmed_ = false;
+    ClearSelection();
+    ClearLaserTrail();
     if (polling_) {
         StopTimer(hwnd_, kTimerPoll);
         polling_ = false;
@@ -531,48 +574,12 @@ void App::SetHidden(bool on) {
     if (on && Drawing()) LeaveDraw();
     hidden_ = on;
     for (Monitor& m : monitors_)
-        if (m.canvas) m.canvas->SetHidden(on);
+        if (m.canvas) m.canvas->SetAnnotationsHidden(on);
+    g_gfx.Commit();
     if (bar_) bar_->Refresh();
 }
 
-// ---------------------------------------------------------------- herramientas
-
-void App::SetTool(core::Tool t, bool fromUi) {
-    tool_ = t;
-    if (fromUi && !Drawing()) ToggleDraw();  // elegir herramienta en la barra es querer dibujar
-    UpdateCursor();
-    SaveSettings();
-    if (bar_) bar_->Refresh();
-}
-
-void App::SetColor(int i, bool fromUi) {
-    colorIndex_ = std::clamp(i, 0, 5);
-    if (fromUi && !Drawing()) ToggleDraw();
-    UpdateCursor();
-    SaveSettings();
-    if (bar_) bar_->Refresh();
-}
-
-void App::SetWidth(int ref) {
-    int w = std::clamp(ref, 2, 16);
-    if (w == widthRef_) return;
-    widthRef_ = w;
-    UpdateCursor();
-    SaveSettings();
-    if (bar_) bar_->Refresh();
-}
-
-void App::SetTemporal(bool on) {
-    temporal_ = on;
-    SaveSettings();
-    if (bar_) bar_->Refresh();
-}
-
-void App::SetRounded(bool on) {
-    rounded_ = on;
-    SaveSettings();
-    if (bar_) bar_->Refresh();
-}
+// ---------------------------------------------------------------- ajustes de la barra
 
 void App::ShowBar(bool show) {
     barVisible_ = show;
@@ -597,291 +604,8 @@ void App::ExcludeFailed() {
     PostMessageW(hwnd_, WM_APP_WARN, 0, 0);
 }
 
-// ---------------------------------------------------------------- historial
-
-void App::Apply(const std::vector<core::Change>& changes) {
-    for (const core::Change& ch : changes) {
-        Monitor* m = MonitorFor(ch.surface);
-        if (!m) continue;  // monitor desconectado
-        if (!m->canvas) {
-            EnsureCanvas(*m);  // lo pinta todo
-            continue;
-        }
-        m->canvas->Redraw(ch.temporal, ch.box, scene_);
-    }
-    KeepGeometryOf(scene_.Strokes());
-    ReleaseIdleCanvases();
-}
-
-void App::AfterHistoryChange() {
-    if (!scene_.HasTemporal() && ink_.At(NowSeconds()) != core::InkFade::Phase::Idle && !stroking_) {
-        ink_.Reset();
-        StopTimer(hwnd_, kTimerInk);
-        if (fading_)
-            for (Monitor& m : monitors_)
-                if (m.canvas) m.canvas->ResetTemporalOpacity();
-        fading_ = false;
-    }
-    g_gfx.Commit();
-    if (bar_) bar_->Refresh();
-}
-
-void App::Undo() {
-    if (stroking_) return;
-    std::vector<core::Change> ch;
-    if (scene_.Undo(&ch)) Apply(ch);
-    AfterHistoryChange();
-}
-
-void App::Redo() {
-    if (stroking_) return;
-    std::vector<core::Change> ch;
-    if (scene_.Redo(&ch)) Apply(ch);
-    AfterHistoryChange();
-}
-
-void App::ClearAll() {
-    if (stroking_) return;
-    std::vector<core::Change> ch;
-    if (scene_.ClearAll(&ch)) Apply(ch);
-    AfterHistoryChange();
-}
-
-bool App::AddStrokeForTest(int surface, core::Stroke s) {
-    if (!MonitorFor(surface)) return false;
-    s.surface = surface;
-    std::vector<core::Change> ch;
-    scene_.Add(std::move(s), &ch);
-    Apply(ch);
-    if (scene_.HasTemporal()) {
-        ink_.StrokeEnded(NowSeconds());
-        ScheduleInk();
-    }
-    AfterHistoryChange();
-    return true;
-}
-
-// ---------------------------------------------------------------- tinta temporal
-
-void App::SetFadeTimes(double hold, double fade) { ink_.Configure(hold, fade); }
-
-bool App::InkActive() const { return ink_.At(NowSeconds()) != core::InkFade::Phase::Idle; }
-
-void App::ScheduleInk() {
-    StopTimer(hwnd_, kTimerInk);
-    double t = ink_.NextEventIn(NowSeconds());
-    if (t < 0) return;
-    StartTimer(hwnd_, kTimerInk, (UINT)std::max(1.0, std::ceil(t * 1000)));
-}
-
-void App::OnInkTimer() {
-    StopTimer(hwnd_, kTimerInk);
-    double now = NowSeconds();
-    switch (ink_.At(now)) {
-    case core::InkFade::Phase::Fading:
-        if (!fading_ && !ReduceAnimations()) {
-            // DWM hace el fundido: ni repintados ni temporizadores mientras dura.
-            fading_ = true;
-            float from = (float)ink_.Opacity(now);
-            double left = ink_.NextEventIn(now);
-            for (Monitor& m : monitors_)
-                if (m.canvas) m.canvas->FadeTemporal(from, left);
-            g_gfx.Commit();
-            ScheduleInk();
-            return;
-        }
-        if (!ReduceAnimations()) {
-            ScheduleInk();
-            return;
-        }
-        [[fallthrough]];
-    case core::InkFade::Phase::Done: {
-        std::vector<core::Change> ch;
-        scene_.ExpireTemporal(&ch);
-        for (Monitor& m : monitors_)
-            if (m.canvas) {
-                m.canvas->ClearTemporal();
-                m.canvas->ResetTemporalOpacity();
-            }
-        ink_.Reset();
-        fading_ = false;
-        KeepGeometryOf(scene_.Strokes());
-        ReleaseIdleCanvases();
-        g_gfx.Commit();
-        if (bar_) bar_->Refresh();
-        break;
-    }
-    case core::InkFade::Phase::Waiting:
-        ScheduleInk();
-        break;
-    default:
-        break;
-    }
-}
-
-// ---------------------------------------------------------------- trazo en curso
-
-void App::PointerDown(Canvas* c, Pt p) {
-    if (!Drawing() || c->Surface() != drawSurface_ || stroking_) return;
-    if (bar_) bar_->CloseTransient();
-    Monitor* m = MonitorFor(c->Surface());
-    if (!m) return;
-    int mw = m->rect.right - m->rect.left, mh = m->rect.bottom - m->rect.top;
-    float w = WidthPxFor(c->Surface());
-    live_ = core::Stroke{};
-    live_.surface = c->Surface();
-    live_.tool = tool_;
-    live_.color = Color();
-    live_.width = tool_ == core::Tool::Highlighter ? w * 3 : w;
-    live_.border = tool_ == core::Tool::Highlighter ? 0 : core::BorderPx(w, mw, mh);
-    live_.rounded = rounded_;
-    live_.temporal = temporal_;
-    live_.pts = {p};
-    stroking_ = true;
-    strokeCanvas_ = c;
-    liveDrawn_ = {};
-    liveRendered_ = 0;
-    if (temporal_) {
-        ink_.StrokeStarted();  // mientras se dibuja, el reloj no corre
-        StopTimer(hwnd_, kTimerInk);
-        if (fading_) {
-            fading_ = false;
-            for (Monitor& x : monitors_)
-                if (x.canvas) x.canvas->ResetTemporalOpacity();
-        }
-    }
-    RenderLive();
-}
-
-void App::PointerMove(Canvas* c, const std::vector<Pt>& pts) {
-    if (!stroking_ || c != strokeCanvas_) return;
-    for (Pt p : pts) {
-        switch (live_.tool) {
-        case core::Tool::Rect:
-            if (live_.pts.size() == 1) live_.pts.push_back(p);
-            else live_.pts.back() = p;
-            break;
-        case core::Tool::Arrow:
-            if (core::AcceptPoint(live_.pts, p, 2.f)) live_.pts.push_back(p);
-            break;
-        default:
-            if (core::AcceptPoint(live_.pts, p, 1.f)) live_.pts.push_back(p);
-            break;
-        }
-    }
-    if (!renderPending_) {
-        renderPending_ = true;
-        PostMessageW(hwnd_, WM_APP_RENDER, 0, 0);
-    }
-}
-
-void App::RenderLive() {
-    renderPending_ = false;
-    if (!stroking_ || !strokeCanvas_) return;
-    Box dirty;
-    if (live_.tool == core::Tool::Pen || live_.tool == core::Tool::Highlighter) {
-        // Solo cambia el final: los últimos puntos (el suavizado depende de los vecinos).
-        size_t from = liveRendered_ > 3 ? liveRendered_ - 3 : 0;
-        std::vector<Pt> tail(live_.pts.begin() + from, live_.pts.end());
-        dirty = core::Inflate(core::Bounds(tail), live_.width / 2 + live_.border + 2);
-    } else {
-        dirty = core::Union(liveDrawn_, core::StrokeBounds(live_));
-    }
-    liveRendered_ = live_.pts.size();
-    liveDrawn_ = core::Union(liveDrawn_, dirty);
-    strokeCanvas_->DrawLive(live_, dirty);
-    g_gfx.Commit();
-    DwmFlush();  // como mucho un pintado por fotograma
-}
-
-void App::PointerUp(Canvas* c) {
-    if (!stroking_ || c != strokeCanvas_) return;
-    stroking_ = false;
-    renderPending_ = false;
-    strokeCanvas_ = nullptr;
-    c->ClearLive();
-    bool valid = !live_.pts.empty();
-    if (live_.tool == core::Tool::Arrow) valid = core::Dist(live_.pts.front(), live_.pts.back()) >= 4;
-    if (live_.tool == core::Tool::Rect)
-        valid = live_.pts.size() >= 2 && (std::fabs(live_.pts[0].x - live_.pts[1].x) >= 3 ||
-                                          std::fabs(live_.pts[0].y - live_.pts[1].y) >= 3);
-    std::vector<core::Change> ch;
-    if (valid) {
-        scene_.Add(live_, &ch);
-        Apply(ch);  // en el mismo Commit que borra la capa del trazo en curso: sin parpadeo
-    }
-    if (live_.temporal) {
-        if (scene_.HasTemporal()) {
-            ink_.StrokeEnded(NowSeconds());
-            ScheduleInk();
-        } else {
-            ink_.Reset();
-        }
-    }
-    live_.pts.clear();
-    AfterHistoryChange();
-    if (leaveAfterStroke_) {
-        leaveAfterStroke_ = false;
-        LeaveDraw();
-    }
-}
-
-void App::Wheel(int delta) { SetWidth(widthRef_ + (delta > 0 ? 1 : -1)); }
-
-// ---------------------------------------------------------------- cursor y teclado
-
-HCURSOR App::Cursor() {
-    if (!cursor_) UpdateCursor();
-    return cursor_ ? cursor_ : LoadCursorW(nullptr, IDC_CROSS);
-}
-
-void App::UpdateCursor() {
-    int surface = Drawing() ? drawSurface_ : 0;
-    float d = WidthPxFor(surface) * (tool_ == core::Tool::Highlighter ? 3 : 1);
-    int key = (int)std::lround(d * 4) * 1000 + colorIndex_ * 10 + (int)tool_;
-    if (key == cursorKey_ && cursor_) return;
-    HCURSOR old = cursor_;
-    cursor_ = MakeWidthCursor(d, Color());
-    cursorKey_ = key;
-    if (Drawing()) {
-        POINT p;
-        GetCursorPos(&p);
-        Monitor* m = MonitorFor(drawSurface_);
-        if (m && m->canvas && WindowFromPoint(p) == m->canvas->Hwnd()) SetCursor(cursor_);
-    }
-    if (old) DestroyCursor(old);
-}
-
-bool App::Key(UINT vk) {
-    bool ctrl = GetKeyState(VK_CONTROL) < 0;
-    switch (vk) {
-    case VK_ESCAPE:
-        if (bar_ && bar_->menu.Visible()) bar_->menu.Close();
-        else LeaveDraw();
-        return true;
-    case 'Z':
-        if (ctrl) Undo();
-        return ctrl;
-    case 'Y':
-        if (ctrl) Redo();
-        return ctrl;
-    case 'T':
-        if (ctrl) return false;
-        SetTemporal(!temporal_);
-        return true;
-    case VK_DELETE:
-        ClearAll();
-        return true;
-    }
-    if (!ctrl && vk >= '1' && vk <= '4') {
-        SetTool((core::Tool)(vk - '1'), false);
-        return true;
-    }
-    if (!ctrl && vk >= VK_NUMPAD1 && vk <= VK_NUMPAD4) {
-        SetTool((core::Tool)(vk - VK_NUMPAD1), false);
-        return true;
-    }
-    return false;
+void App::Notify(const std::wstring& text, UINT ms) {
+    if (bar_) bar_->Notify(text, ms);
 }
 
 // ---------------------------------------------------------------- bandeja
@@ -963,6 +687,7 @@ LRESULT App::HandleMessage(UINT m, WPARAM w, LPARAM l) {
         switch (w) {
         case kTimerInk: OnInkTimer(); break;
         case kTimerPoll: PollMomentary(); break;
+        case kTimerSmart: OnSmartTimer(); break;
         case kTimerDisplay:
             StopTimer(hwnd_, kTimerDisplay);
             RefreshMonitors();
@@ -976,6 +701,19 @@ LRESULT App::HandleMessage(UINT m, WPARAM w, LPARAM l) {
     case WM_APP_RENDER:
         RenderLive();
         return 0;
+    case WM_APP_LASER:
+        RenderLaser();
+        return 0;
+    case WM_APP_FOCUS:
+        FollowFocus();
+        return 0;
+    case WM_INPUT:
+        // Movimiento del ratón mientras el foco está puesto: se agrupa en un pintado por fotograma.
+        if (focusOn_ && !focusPending_) {
+            focusPending_ = true;
+            PostMessageW(hwnd_, WM_APP_FOCUS, 0, 0);
+        }
+        break;
     case WM_APP_TRAY:
         switch (LOWORD(l)) {
         case WM_CONTEXTMENU:

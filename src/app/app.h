@@ -1,24 +1,30 @@
 // Estado de la aplicación: modos, herramientas, monitores, atajos, bandeja y tinta temporal.
+// app.cpp: arranque, ajustes, atajos, monitores, modos y bandeja. tools.cpp: entrada y herramientas.
 #pragma once
 #include <memory>
 #include <string>
 #include <vector>
 
 #include "app/common.h"
+#include "app/render.h"
 #include "core/ink.h"
 #include "core/scene.h"
 #include "core/settings.h"
+#include "core/shapes.h"
+#include "core/textedit.h"
 
 class Canvas;
-bool g_deviceLostFlag();
 class Bar;
+class Radial;
+class CropFrame;
+bool g_deviceLostFlag();
 
-enum class HotkeyId { Draw = 1, Hide, Clear, Count };
+enum class HotkeyId { Draw = 1, Focus, Hide, Clear, Count };
 extern const uint32_t kPalette[6];
 
 struct Options {
     bool selftest = false;
-    std::wstring report;  // archivo del informe de --prueba
+    std::wstring report;         // archivo del informe de --prueba
     bool showInCapture = false;  // --ver-en-captura: solo para capturas de desarrollo
 };
 extern bool g_showPanelsInCapture;
@@ -27,7 +33,7 @@ class App {
 public:
     int Run(const Options& opt);
 
-    // Estado que consulta la barra.
+    // Estado que consultan la barra y el menú radial.
     bool Drawing() const { return drawSurface_ >= 0; }
     bool Hidden() const { return hidden_; }
     core::Tool Tool() const { return tool_; }
@@ -36,6 +42,10 @@ public:
     int WidthRef() const { return widthRef_; }
     bool Temporal() const { return temporal_; }
     bool Rounded() const { return rounded_; }
+    bool FocusOn() const { return focusOn_; }
+    bool FocusRect() const { return focusRect_; }
+    bool TextMono() const { return textMono_; }
+    bool TextBackground() const { return textBackground_; }
     bool CanUndo() const { return scene_.CanUndo(); }
     bool CanRedo() const { return scene_.CanRedo(); }
     bool BarCollapsed() const { return barCollapsed_; }
@@ -52,9 +62,15 @@ public:
     void SetTemporal(bool on);
     void SetRounded(bool on);
     void SetHidden(bool on);
+    void SetFocus(bool on);
+    void SetFocusRect(bool rect);
+    void SetTextMono(bool on);
+    void SetTextBackground(bool on);
     void Undo();
     void Redo();
     void ClearAll();
+    void ConfirmClearCensors(bool remove);
+    void CopyScreen(bool crop);
     void ShowBar(bool show);
     void SetBarCollapsed(bool c);
     void SaveBarPos(HWND bar);
@@ -66,9 +82,16 @@ public:
     void PointerDown(Canvas* c, core::Pt p);
     void PointerMove(Canvas* c, const std::vector<core::Pt>& pts);
     void PointerUp(Canvas* c);
+    void PointerHover(Canvas* c, core::Pt p);
+    void PointerLeave(Canvas* c);
+    void RightDown(Canvas* c, POINT screen);
+    void RightMove(POINT screen);
+    void RightUp(POINT screen);
+    void RightCancel();
     void Wheel(int delta);
     HCURSOR Cursor();
     bool Key(UINT vk);
+    bool Char(wchar_t ch);
 
     // Para las pruebas de integración.
     struct Monitor {
@@ -81,17 +104,24 @@ public:
     const std::vector<Monitor>& Monitors() const { return monitors_; }
     const core::Scene& Scene() const { return scene_; }
     Bar* GetBar() const { return bar_.get(); }
+    Radial* GetRadial() const { return radial_.get(); }
     HWND MainWindow() const { return hwnd_; }
-    bool AddStrokeForTest(int surface, core::Stroke s);
+    uint32_t AddStrokeForTest(int surface, core::Stroke s);
+    bool SelectForTest(std::vector<uint32_t> ids, int surface);
+    bool MoveSelectionForTest(core::Pt d);
+    void OpenRadialForTest(POINT screen);
     float WidthPxFor(int surface) const;
     void SetFadeTimes(double hold, double fade);
     bool InkActive() const;
     int CanvasCount() const;
+    bool RawInputActive() const { return rawInput_; }
+    bool CensorPromptVisible() const;
     void CheckRecover() {
         if (g_deviceLostFlag()) RecoverDevice();
     }
 
 private:
+    friend class Radial;
     static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l);
     static LONG WINAPI CrashFilter(EXCEPTION_POINTERS* e);
     int Loop();
@@ -103,13 +133,11 @@ private:
     void RefreshMonitors();
     Monitor* MonitorFor(int surface);
     Monitor* MonitorAt(POINT p);
+    Canvas* CanvasFor(int surface);
     Canvas* EnsureCanvas(Monitor& m);
     void ReleaseIdleCanvases();
     void Apply(const std::vector<core::Change>& changes);
     void AfterHistoryChange();
-    void RenderLive();
-    void ScheduleInk();
-    void OnInkTimer();
     void RegisterHotkeys(bool warn);
     void OnHotkey(HotkeyId id);
     void PollMomentary();
@@ -119,13 +147,43 @@ private:
     void ShowTrayMenu();
     bool Autostart() const;
     void SetAutostart(bool on);
-    void UpdateCursor();
     void RaiseAll();
     void FirstUse();
-    void OnSessionResume();
+    void Notify(const std::wstring& text, UINT ms);
+
+    // tools.cpp
+    void ScheduleInk();
+    void OnInkTimer();
+    void PauseInk();   // empieza algo temporal: el reloj de la tinta se para
+    void ResumeInk();  // terminado: vuelve a contar
+    void StartStroke(Canvas* c, core::Pt p);
+    void FinishStroke(Canvas* c);
+    void RenderLive();
+    void RenderOverlay();          // selección, recuadro o texto en edición
+    core::Box SelectionBox() const;
+    void ClearSelection();
+    void DeleteSelection();
+    void DuplicateSelection();
+    void RecolorSelection();
+    int HandleAt(core::Pt p) const;  // tirador de la selección bajo el punto (-1 si ninguno)
+    void EraseAt(Canvas* c, core::Pt a, core::Pt b);
+    void StartText(Canvas* c, core::Pt p, uint32_t existing);
+    void FinishText();
+    void RenderLaser();
+    void ClearLaserTrail();
+    void FollowFocus();
+    void UpdateFocusShape();
+    void SetRawInput(bool on);
+    void OnSmartTimer();
+    void UpdateCursor();
+    bool CaptureToClipboard(HMONITOR mon, RECT screenRect);
+    float FocusDiameterPx(int surface) const;
+    float FontPxFor(int surface) const;
 
     HWND hwnd_ = nullptr;
     std::unique_ptr<Bar> bar_;
+    std::unique_ptr<Radial> radial_;
+    std::unique_ptr<CropFrame> cropFrame_;
     std::vector<Monitor> monitors_;
     std::vector<std::wstring> surfaceNames_;  // id de superficie = posición; no se reutilizan
     core::Scene scene_;
@@ -142,23 +200,55 @@ private:
     int colorIndex_ = 0;
     int widthRef_ = 4;
     bool temporal_ = false, rounded_ = true, barCollapsed_ = false, barVisible_ = true;
+    bool textMono_ = false, textBackground_ = false;
     core::HotkeySpec hotkeys_[(int)HotkeyId::Count];
     bool hotkeyOk_[(int)HotkeyId::Count] = {};
 
-    // Trazo en curso.
-    bool stroking_ = false;
+    // Arrastre en curso sobre el lienzo.
+    enum class Drag { None, Stroke, Move, Resize, Band, Erase, Crop };
+    Drag drag_ = Drag::None;
+    Canvas* dragCanvas_ = nullptr;
+    core::Pt dragStart_, dragLast_;
     bool leaveAfterStroke_ = false;
-    size_t liveRendered_ = 0;  // puntos del trazo en curso ya pintados
-    Canvas* strokeCanvas_ = nullptr;
     core::Stroke live_;
-    core::Box liveDrawn_;   // zona ocupada por el trazo en curso en la capa
+    size_t liveRendered_ = 0;     // puntos del trazo en curso ya pintados
+    core::Box liveDrawn_;         // zona ocupada en la capa del trazo en curso
     bool renderPending_ = false;
-    bool shiftAtStart_ = false;
+    // Forma inteligente.
+    bool smartDone_ = false;
+    std::vector<core::Pt> smartOrig_;
+    core::Pt smartAnchor_;
+    // Selección.
+    std::vector<uint32_t> selected_;
+    int selSurface_ = -1;
+    std::vector<core::Stroke> before_;  // estado de la selección al empezar a moverla
+    core::Box selStartBox_, band_;
+    int handle_ = -1;
+    int erased_ = 0;              // acciones del borrador en este arrastre
+    // Texto.
+    bool editing_ = false;
+    core::TextEdit edit_;
+    core::Stroke text_;
+    Canvas* textCanvas_ = nullptr;
+    int textMerge_ = 0;           // 1 si se edita un texto que ya existía
+    // Recorte para copiar.
+    bool cropArmed_ = false;
+    // Láser.
+    std::vector<LaserPoint> laser_;
+    Canvas* laserCanvas_ = nullptr;
+    core::Box laserDrawn_;
+    bool laserPending_ = false;
+    // Foco.
+    bool focusOn_ = false, focusRect_ = false, focusPending_ = false, rawInput_ = false;
+    int focusSizeRef_ = 240;      // diámetro a 720p
+    int focusSurface_ = -1;
+    // Menú radial.
+    bool radialGesture_ = false;
+    POINT radialOrigin_{};
 
     // Dibujo momentáneo.
     double hotkeyDownAt_ = 0;
     bool polling_ = false;
-    bool enteredByHotkey_ = false;
 
     bool fading_ = false;
     HCURSOR cursor_ = nullptr;
@@ -172,3 +262,8 @@ extern App g_app;
 constexpr UINT WM_APP_RENDER = WM_APP + 1;
 constexpr UINT WM_APP_TRAY = WM_APP + 2;
 constexpr UINT WM_APP_SHOWBAR = WM_APP + 3;  // otra instancia pide mostrarse
+constexpr UINT WM_APP_WARN = WM_APP + 4;
+constexpr UINT WM_APP_LASER = WM_APP + 5;
+constexpr UINT WM_APP_FOCUS = WM_APP + 6;
+
+constexpr UINT_PTR kTimerInk = 10, kTimerPoll = 11, kTimerDisplay = 12, kTimerRecover = 13, kTimerSmart = 14;

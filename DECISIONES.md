@@ -405,3 +405,17 @@ Medidos en este equipo: Windows 11, 1920×1200 a 60 Hz, gráfica Intel.
   - comprobados con `winget validate`.
 - **La huella reproducible es la del exe sin firmar.** La firma cambia el archivo, así que la release publica la huella del firmado.
 - **`build.py` ya no falla si `build\Pizarra.exe` está abierto:** enlaza a `.nuevo` y, si hace falta, renombra el abierto a `.viejo`.
+
+### Publicada la 1.0.0 (2026-12-17)
+
+- **Código público** en https://github.com/Mateoaf/Pizarra.
+  - Antes de subirlo, se cambió el correo de todos los commits por el anónimo de GitHub.
+  - El repositorio de GitHub tiene que ser SHA-1: con uno SHA-256 no se puede subir.
+- **La 1.0.0 sale sin firma.** El formulario de SignPath Foundation pide «Reputation», pruebas de que el programa ya se usa, y un proyecto recién publicado no las tiene. Se pedirá más adelante.
+- **Sin winget por ahora**, por decisión del usuario.
+- **La compilación no es reproducible entre equipos.** La huella del exe de GitHub (`65C57828…`) no es la de este equipo (`417318BA…`). Hay dos causas:
+  - los saltos de línea: GitHub saca los archivos con CRLF, y aquí varios están en LF. El manifiesto, por ejemplo, va dentro del exe byte a byte;
+  - el icono de 256 en PNG: lo comprime `zlib`, que cambia con la versión de Python (3.13 en GitHub, 3.14 aquí).
+
+  Arreglo pendiente: un `.gitattributes` que fije los saltos de línea, y el icono generado una vez y guardado en el repositorio.
+- **Publicar la release:** el usuario pulsó un botón que creó una versión nueva desde la etiqueta, sin archivos, en vez de publicar el borrador. Hubo que borrarla y publicar el borrador. Si se repite, explicar el botón exacto.

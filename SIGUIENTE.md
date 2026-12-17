@@ -5,7 +5,7 @@ Leer esto primero; luego `CLAUDE.md`. El uso para el usuario final está en `REA
 ## Dónde estamos (2026-12-17)
 
 - **Fases 0 a 5 terminadas: versión 1.0.0.** Todo está en commits locales, sin subir a ningún remoto.
-- **Para repartir:** `build.py dist` deja `dist\Pizarra.exe` (756 KB) y `dist\Pizarra.exe.sha256`. La compilación es reproducible: el mismo código da la misma huella.
+- **Para repartir:** `build.py dist` deja `dist\Pizarra.exe` (756 KB) y `dist\Pizarra.exe.sha256`. En el mismo equipo da siempre la misma huella; entre equipos todavía no (saltos de línea y compresión del icono).
 - **Última pasada, todas correctas:**
   - 422 pruebas del núcleo;
   - 242 de integración;
@@ -31,11 +31,10 @@ Leer esto primero; luego `CLAUDE.md`. El uso para el usuario final está en `REA
 
 ## Pendiente del usuario
 
-0. **Publicar** (decidido: código público con licencia MIT, firma con SignPath Foundation, y winget). Ya está en local: el flujo `.github/workflows/compilar.yml`, `.signpath/artifact-configuration.xml`, `LICENSE`, `CODE_SIGNING.md` y los manifiestos que genera `build.py dist`. Falta, por este orden:
-   1. el repositorio público en GitHub y el permiso para subir;
-   2. el alta en SignPath;
-   3. la etiqueta `v1.0.0` y publicar la release en borrador;
-   4. la PR a `microsoft/winget-pkgs`.
+0. **Publicado en GitHub:** https://github.com/Mateoaf/Pizarra, con licencia MIT y la versión 1.0.0 sin firma.
+   - La firma con SignPath Foundation, más adelante: su formulario pide pruebas de uso («Reputation»).
+   - winget: el usuario decidió no usarlo por ahora. `build.py dist` sigue generando los manifiestos por si acaso.
+   - Los commits llevan el correo anónimo de GitHub. La rama local `respaldo-correo-antiguo` tiene el correo de la universidad: no subirla nunca.
 
 1. Copiar `dist\Pizarra.exe` a **otro equipo** y comprobar:
    - el aviso de SmartScreen, y que «Más información» → «Ejecutar de todas formas» lo abre;

@@ -12,18 +12,6 @@ Aunque está pensada para Discord, funciona igual con cualquier otra app de víd
 
 Necesita Windows 10 versión 2004 o posterior, de 64 bits. `Pizarra.exe` se descarga de las [releases](../../releases).
 
-### Instalar con winget
-
-```powershell
-winget install Mateoaf.Pizarra
-```
-
-Después se abre escribiendo `pizarra` en `Win+R` o en una terminal (winget no crea acceso en el menú Inicio para los programas portátiles). Para actualizarla:
-
-```powershell
-winget upgrade Mateoaf.Pizarra
-```
-
 ### El aviso de Windows al abrirlo
 
 La versión 1.0.0 todavía no lleva firma digital, así que la primera vez Windows SmartScreen puede decir «Windows protegió su PC». Para abrirlo:
@@ -122,7 +110,7 @@ Se guardan en `%APPDATA%\Pizarra`:
 
 1. Desmarca «Iniciar con Windows» en Ajustes, si lo marcaste.
 2. Pulsa «Salir» en el menú de la bandeja.
-3. Borra `Pizarra.exe`, o con winget: `winget uninstall Mateoaf.Pizarra`.
+3. Borra `Pizarra.exe`.
 4. Borra la carpeta `%APPDATA%\Pizarra`.
 
 ## Compilar
@@ -141,9 +129,9 @@ python -m venv .venv
 .venv\Scripts\python build.py dist
 ```
 
-El resultado queda en `dist\Pizarra.exe`, con su huella en `dist\Pizarra.exe.sha256` y los manifiestos de winget en `dist\winget`.
+El resultado queda en `dist\Pizarra.exe`, con su huella en `dist\Pizarra.exe.sha256`.
 
-La compilación es reproducible: con el mismo código sale la misma huella que la del exe sin firmar de GitHub Actions (`Pizarra-sin-firmar`). El de la *release* tiene otra huella, porque lleva además la firma.
+En el mismo equipo, compilar el mismo código da siempre la misma huella. Entre equipos distintos todavía no: cambian los saltos de línea de los archivos y la compresión del icono según la versión de Python.
 
 Las pruebas se pasan con `build.py test`, `tests\entrada_real.ps1` y `tests\medidas.ps1`.
 

@@ -22,6 +22,18 @@ Probar la Fase 3 en una llamada de Discord y contar qué falla:
 
 Sin probar todavía: varios monitores, monitores 4K o girados, y el parpadeo de la cuenta atrás a ojo.
 
+## Primera tarea: láser en modo ratón (aprobado por el usuario)
+
+Problema: el láser es una herramienta del modo dibujo y el lienzo se queda con los clics. Mientras se señala no se puede hacer clic ni desplazarse con la rueda en lo que se enseña.
+
+Solución aprobada:
+- Atajo global **`Ctrl+Alt+L`** que enciende y apaga el láser sin entrar en modo dibujo.
+- Mientras está encendido, el lienzo sigue siendo transparente a los clics y la estela sigue al cursor con entrada en bruto (`RIDEV_INPUTSINK`), reutilizando el seguimiento del foco.
+- La entrada en bruto solo está activa con el láser encendido y nunca incluye el teclado. Se pinta solo mientras el ratón se mueve, con el ritmo de 15 ms.
+- La flecha normal del ratón se sigue viendo; la `L` del modo dibujo se queda como está.
+- Añadir el atajo a ajustes (`atajo_laser`), a la barra o a «Más» y a `GUIA.html`.
+- Pruebas: la estela sigue al cursor en modo ratón y no queda nada al apagarlo (píxeles). En `entrada_real.ps1`, un clic atraviesa el lienzo con el láser puesto. Al final, sin entrada en bruto ni temporizadores en reposo.
+
 ## Siguiente: Fase 4 «Ventana espejo y extras»
 
 Según `PROMPT.md`: ventana espejo, resaltar clics, mostrar atajos (solo combinaciones con Ctrl, Alt o Win; nunca registrar pulsaciones), presión del lápiz y ajustes completos.

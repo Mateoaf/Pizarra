@@ -391,6 +391,12 @@ LRESULT SettingsWindow::Proc(UINT m, WPARAM w, LPARAM l) {
     case WM_SYSKEYUP:
         if (capturing_) return 0;  // sin pitidos ni menú del sistema
         break;
+    case WM_SYSCOMMAND:
+        if ((w & 0xFFF0) == SC_CLOSE) {  // Alt+F4 con los ajustes delante: se cierran solo ellos
+            PostMessageW(g_app.MainWindow(), WM_APP_CLOSED, 4, 0);
+            return 0;
+        }
+        break;
     case WM_ACTIVATE:
         if (LOWORD(w) == WA_INACTIVE && capturing_) {  // se ha ido a otra ventana: se cancela
             capturing_ = 0;

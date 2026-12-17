@@ -118,6 +118,9 @@ LRESULT Panel::Proc(UINT m, WPARAM w, LPARAM l) {
     switch (m) {
     case WM_MOUSEACTIVATE:
         return MA_NOACTIVATE;
+    case WM_CLOSE:  // barra, menús, avisos, ajustes: quien los cierra desde fuera cierra la app, en orden
+        PostMessageW(g_app.MainWindow(), WM_CLOSE, 0, 0);
+        return 0;
     case WM_DPICHANGED:
         dpi_ = HIWORD(w);
         OnDpiChanged(*(RECT*)l);

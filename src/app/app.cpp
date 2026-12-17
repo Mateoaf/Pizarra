@@ -506,6 +506,7 @@ HotkeyChange App::SetHotkey(HotkeyId id, const core::HotkeySpec& h, std::wstring
     core::HotkeySpec check;
     if (i < 1 || i >= (int)HotkeyId::Count || !(h.ctrl || h.alt || h.win) || !core::ParseHotkey(core::FormatHotkey(h), &check))
         return HotkeyChange::Invalid;
+    if (h.alt && !h.ctrl && !h.win && h.key == "F4") return HotkeyChange::Invalid;  // cerrar ventanas es de Windows
     std::string text = core::FormatHotkey(h);
     for (int j = 1; j < (int)HotkeyId::Count; ++j)
         if (j != i && core::FormatHotkey(hotkeys_[j]) == text) {
@@ -1028,6 +1029,12 @@ LRESULT App::HandleMessage(UINT m, WPARAM w, LPARAM l) {
     case WM_RENDERALLFORMATS:
     case WM_DESTROYCLIPBOARD:
         ClipboardMessage(m);
+        return 0;
+    case WM_CLOSE:
+        // taskkill (sin /F) o cualquiera que pida cerrar: como «Salir», recogiendo todo. Sin esto, la ventana
+        // principal se destruía y el proceso seguía vivo sin bandeja ni atajos.
+        Log("Se pide cerrar (WM_CLOSE)");
+        Quit();
         return 0;
     case WM_QUERYENDSESSION:
         return TRUE;

@@ -289,3 +289,15 @@ El 2026-12-17 el usuario dio la fase 0 por buena sin repetir la lista de comprob
   - se cierra.
   - La prueba guarda una imagen en `build\ajustes.png`.
 - **Captura de la prueba más segura:** `DesktopCapture::Px` devuelve 0 fuera de rango. Si Windows quita la duplicación y el monitor no vuelve, la prueba falla en vez de reventar. Pasó una vez, en la sección 28, con un cambio de pantalla ajeno a la prueba.
+
+## Fase 4, paso 6: cerrar bien desde fuera
+
+- **El fallo:** `taskkill` sin `/F`, o cualquiera que mandase `WM_CLOSE`, llegaba a `DefWindowProc`:
+  - la ventana principal se destruía sin `PostQuitMessage`, y el proceso seguía vivo sin bandeja ni atajos;
+  - a un lienzo o a un panel, los destruía por debajo de la app.
+- **Ahora:**
+  - la principal trata `WM_CLOSE` como «Salir»: guarda las notas y los ajustes, quita el icono, suelta los atajos y libera los gráficos;
+  - lienzos y paneles pasan su `WM_CLOSE` a la principal y no se destruyen;
+  - las ventanas que el usuario cierra con su X (notas, espectador, espejo) siguen cerrándose solas;
+  - en los ajustes, Alt+F4 (`SC_CLOSE`) cierra solo los ajustes, y Alt+F4 no se acepta como atajo.
+- **Pruebas:** en la integración, `WM_CLOSE` a un lienzo y a la barra (siguen vivos y avisan a la principal) y Alt+F4 en los ajustes. En `entrada_real.ps1`, `taskkill /PID` sin `/F` cierra la app real con código 0 y «Pizarra termina» en el registro.

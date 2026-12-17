@@ -2109,6 +2109,34 @@ int RunSelfTest(const std::wstring& reportPath) {
         Pump(200);
     }
 
+    // 31. Cerrar desde fuera: un WM_CLOSE a un lienzo o a la barra no los destruye; se lo pasan a la ventana
+    // principal, que cierra la app en orden (eso lo prueba tests\entrada_real.ps1 con taskkill).
+    {
+        auto closeForwarded = [&](HWND h) {
+            MSG msg;
+            while (PeekMessageW(&msg, g_app.MainWindow(), WM_CLOSE, WM_CLOSE, PM_REMOVE)) {}
+            SendMessageW(h, WM_CLOSE, 0, 0);
+            bool posted = PeekMessageW(&msg, g_app.MainWindow(), WM_CLOSE, WM_CLOSE, PM_REMOVE) != 0;  // se retira: la prueba sigue
+            return posted && IsWindow(h);
+        };
+        g_app.EnterDraw(hmon);
+        Pump(100);
+        Canvas* c = canvas();
+        Check(c && closeForwarded(c->Hwnd()), "WM_CLOSE a un lienzo: sigue vivo y avisa a la principal");
+        g_app.LeaveDraw();
+        Pump(100);
+        Bar* b = g_app.GetBar();
+        Check(b && closeForwarded(b->Hwnd()), "WM_CLOSE a la barra: sigue viva y avisa a la principal");
+        g_app.OpenSettings();
+        Pump(100);
+        SettingsWindow* sw = g_app.GetSettingsWindow();
+        if (sw) SendMessageW(sw->Hwnd(), WM_SYSCOMMAND, SC_CLOSE, 0);
+        Pump(100);
+        MSG msg;
+        Check(sw && !g_app.GetSettingsWindow() && !PeekMessageW(&msg, g_app.MainWindow(), WM_CLOSE, WM_CLOSE, PM_NOREMOVE),
+              "Alt+F4 en los ajustes cierra solo los ajustes");
+    }
+
     // 10. Reposo: nada se pinta, ningún temporizador, CPU casi nula.
     DestroyWindow(back);
     cap.Release();  // la captura es de la prueba, no de la app

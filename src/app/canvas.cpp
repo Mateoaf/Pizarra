@@ -756,6 +756,9 @@ LRESULT CALLBACK Canvas::Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     auto* self = (Canvas*)GetWindowLongPtrW(h, GWLP_USERDATA);
     if (!self) return DefWindowProcW(h, m, w, l);
     switch (m) {
+    case WM_CLOSE:  // el lienzo no se cierra solo: se cierra la app entera, en orden
+        PostMessageW(g_app.MainWindow(), WM_CLOSE, 0, 0);
+        return 0;
     case WM_POINTERDOWN:
     case WM_POINTERUPDATE:
     case WM_POINTERUP: {

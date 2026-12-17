@@ -359,6 +359,12 @@ try {
   $app.Refresh(); $cpu = $app.TotalProcessorTime.TotalMilliseconds - $cpu0
   Comprueba ($mb -lt 60) ("Memoria privada en reposo tras usarla (foco, láser, copiar, zoom, congelar, pizarra y notas), con el portapapeles ya en otra cosa: {0:N1} MB" -f $mb)
   Comprueba ($cpu -lt 30) ("CPU en reposo: {0:N0} ms en 3 s" -f $cpu)
+  # Cerrar desde fuera (taskkill sin /F manda WM_CLOSE): como «Salir», en orden y con código 0.
+  $registro = "$env:APPDATA\Pizarra\registro.txt"
+  taskkill /PID $app.Id | Out-Null
+  $cerrada = $app.WaitForExit(5000)
+  $final = Get-Content $registro -Tail 1
+  Comprueba ($cerrada -and $app.ExitCode -eq 0 -and $final -match "Pizarra termina") ("taskkill (sin /F) la cierra en orden: {0}" -f $(if ($cerrada) { "código $($app.ExitCode)" } else { "sigue viva" }))
 } catch { $mal++; "[ABORTADO] $_" }
 finally {
   Suelta

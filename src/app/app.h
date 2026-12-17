@@ -247,6 +247,13 @@ private:
     void AddTrayIcon();
     void ShowTrayMenu();
     void RaiseAll();
+    // Mientras hay lienzo, se vigila que ninguna ventana «siempre encima» de otro programa se le ponga delante: si
+    // no, taparía la censura (DECISIONES.md, fase 0). Sin lienzo no hay ganchos.
+    void SyncZOrderHook();
+    void KeepOnTop();
+    static void CALLBACK OnZOrderEvent(HWINEVENTHOOK, DWORD ev, HWND h, LONG obj, LONG child, DWORD, DWORD);
+    HWINEVENTHOOK zHooks_[3] = {};
+    bool zPending_ = false;
     void FirstUse();
     void Notify(const std::wstring& text, UINT ms);
 
@@ -449,6 +456,7 @@ constexpr UINT WM_APP_WARN = WM_APP + 4;
 constexpr UINT WM_APP_LASER = WM_APP + 5;
 constexpr UINT WM_APP_FOCUS = WM_APP + 6;
 constexpr UINT WM_APP_HALO = WM_APP + 20;
+constexpr UINT WM_APP_ZORDER = WM_APP + 21;  // otra ventana «siempre encima» puede haber subido por encima del lienzo
 constexpr UINT WM_APP_VIEW = WM_APP + 7;
 constexpr UINT WM_APP_CLOSED = WM_APP + 8;  // wParam 1: notas, 2: vista del espectador, 3: espejo
 

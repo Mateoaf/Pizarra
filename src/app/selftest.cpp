@@ -967,14 +967,21 @@ int RunSelfTest(const std::wstring& reportPath) {
         return h;
     };
     // Píxeles «del secreto» (blanco o negro puros, o el rojo del texto) en todo el monitor.
-    auto secretPixels = [&](int step) {
+    RECT leakBox{};  // dónde estaban los píxeles «secretos» del peor fotograma (para saber si es el secreto u otra cosa)
+    auto secretPixels = [&](int step, RECT* where = nullptr) {
         long n = 0;
+        RECT b = {mw, mh, -1, -1};
         for (int y = 0; y < mh; y += step)
             for (int x = 0; x < mw; x += step) {
                 uint32_t p = cap.Px(x, y);
-                n += (R(p) > 245 && G(p) > 245 && B(p) > 245) || (R(p) < 10 && G(p) < 10 && B(p) < 10) ||
-                     Near(p, 0xFFE61414, 40);
+                bool hit = (R(p) > 245 && G(p) > 245 && B(p) > 245) || (R(p) < 10 && G(p) < 10 && B(p) < 10) ||
+                           Near(p, 0xFFE61414, 40);
+                if (hit) {
+                    ++n;
+                    b = {std::min(b.left, (LONG)x), std::min(b.top, (LONG)y), std::max(b.right, (LONG)x + 1), std::max(b.bottom, (LONG)y + 1)};
+                }
             }
+        if (where) *where = b;
         return n;
     };
     auto markAt = [&](float x, float y) {  // ¿se ve el tablero de una marca alrededor de (x, y)?
@@ -1094,9 +1101,11 @@ int RunSelfTest(const std::wstring& reportPath) {
                                                0, 0, 0xFF000000));
     long zf = 0, zbad = 0, zworst = 0;
     auto leakFrame = [&] {
-        long n = secretPixels(3);
+        RECT b;
+        long n = secretPixels(3, &b);
         ++zf;
         if (n) ++zbad;
+        if (n > zworst) leakBox = b;
         zworst = std::max(zworst, n);
     };
     auto watchAll = [&](DWORD ms, const std::function<void()>& action) {
@@ -1211,16 +1220,22 @@ int RunSelfTest(const std::wstring& reportPath) {
     g_app.AddStrokeForTest(surface, MakeStroke(core::Tool::Censor, {{(float)sec3M.left - 10, (float)sec3M.top - 10},
                                                                     {(float)sec3M.right + 10, (float)sec3M.bottom + 10}},
                                                0, 0, 0xFF000000));
+    // La ventana secreta, «siempre encima», se ha creado después del lienzo y le queda delante: se reordena como
+    // haría la app con la de otro programa (KeepOnTop, que no mira las ventanas de este proceso).
+    for (const App::Monitor& m : g_app.Monitors())
+        if (m.canvas) m.canvas->Raise();
     Pump(100);
     g_app.SetBoardStyle(BoardStyle::Translucent);
-    zf = zbad = 0;
+    zf = zbad = zworst = 0;
     watchAll(400, [&] { g_app.ToggleBoard(); });
     uint32_t tr = px(cx - 450, cy + 250);
     Check(g_app.OnBoard() && R(tr) > 40 && R(tr) < 120, "Pizarra translúcida: el escritorio se ve atenuado", "%s", Hex(tr));
     Check(!Near(px(sp0.x + 100, sp0.y), 0xFF00D8FF, 60), "Translúcida: los trazos de la pantalla no salen",
           "%s", Hex(px(sp0.x + 100, sp0.y)));
     watchAll(300, [&] { g_app.LeaveSpace(); });
-    Check(zbad == 0, "Pizarra translúcida: la censura sigue tapando", "%ld fotogramas, %ld con fugas", zf, zbad);
+    Check(zbad == 0, "Pizarra translúcida: la censura sigue tapando",
+          "%ld fotogramas, %ld con fugas (máx. %ld px en %ld,%ld-%ld,%ld; el secreto está en %ld,%ld-%ld,%ld)", zf, zbad, zworst,
+          leakBox.left, leakBox.top, leakBox.right, leakBox.bottom, sec3M.left, sec3M.top, sec3M.right, sec3M.bottom);
     grab();
     Check(Near(px(sp0.x + 100, sp0.y), 0xFF00D8FF, 40), "Al salir de la pizarra vuelven los trazos de la pantalla");
     g_app.SetBoardStyle(BoardStyle::Dark);

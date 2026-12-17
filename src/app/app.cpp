@@ -128,6 +128,7 @@ int App::Run(const Options& opt) {
     for (Monitor& m : monitors_)
         if (m.canvas) m.canvas->Destroy();
     monitors_.clear();
+    SyncZOrderHook();
     if (bar_) bar_->DestroyAll();
     bar_.reset();
     SettingsClosed();
@@ -723,6 +724,7 @@ Canvas* App::EnsureCanvas(Monitor& m) {
     c->RedrawAll(scene_);
     m.canvas = std::move(c);
     if (bar_) bar_->RaiseAll();  // la barra, siempre por encima del lienzo
+    SyncZOrderHook();
     return m.canvas.get();
 }
 
@@ -738,6 +740,50 @@ void App::ReleaseIdleCanvases() {
             m.canvas->Destroy();
             m.canvas.reset();
         }
+    SyncZOrderHook();
+}
+
+void App::SyncZOrderHook() {
+    bool want = CanvasCount() > 0;
+    if (want == (zHooks_[0] != nullptr)) return;
+    if (want) {
+        // Fuera de contexto y sin los eventos de este proceso (los que provoca el propio Raise no vuelven aquí).
+        const DWORD flags = WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS;
+        const DWORD events[3] = {EVENT_SYSTEM_FOREGROUND, EVENT_OBJECT_SHOW, EVENT_OBJECT_REORDER};
+        for (int i = 0; i < 3; ++i) zHooks_[i] = SetWinEventHook(events[i], events[i], nullptr, OnZOrderEvent, 0, 0, flags);
+        if (!zHooks_[0]) Log("SetWinEventHook(primer plano) falló: %lu", GetLastError());
+    } else {
+        for (HWINEVENTHOOK& h : zHooks_)
+            if (h) {
+                UnhookWinEvent(h);
+                h = nullptr;
+            }
+    }
+}
+
+void CALLBACK App::OnZOrderEvent(HWINEVENTHOOK, DWORD ev, HWND h, LONG obj, LONG child, DWORD, DWORD) {
+    if (ev != EVENT_OBJECT_REORDER && (obj != OBJID_WINDOW || child != CHILDID_SELF || !h || GetAncestor(h, GA_ROOT) != h))
+        return;  // de las ventanas que se muestran, solo las de primer nivel
+    if (g_app.zPending_) return;  // una comprobación por ráfaga
+    g_app.zPending_ = true;
+    PostMessageW(g_app.hwnd_, WM_APP_ZORDER, 0, 0);
+}
+
+void App::KeepOnTop() {
+    zPending_ = false;
+    for (Monitor& m : monitors_) {
+        if (!m.canvas) continue;
+        // ¿Hay por encima del lienzo una ventana visible «siempre encima» de otro programa, en su monitor?
+        for (HWND w = GetTopWindow(nullptr); w && w != m.canvas->Hwnd(); w = GetWindow(w, GW_HWNDNEXT)) {
+            if (!IsWindowVisible(w) || IsOurWindow(w) || !(GetWindowLongPtrW(w, GWL_EXSTYLE) & WS_EX_TOPMOST)) continue;
+            BOOL cloaked = FALSE;
+            DwmGetWindowAttribute(w, DWMWA_CLOAKED, &cloaked, sizeof cloaked);
+            RECT r, x;
+            if (cloaked || !GetWindowRect(w, &r) || !IntersectRect(&x, &r, &m.rect)) continue;
+            RaiseAll();
+            return;
+        }
+    }
 }
 
 int App::CanvasCount() const {
@@ -1003,6 +1049,9 @@ LRESULT App::HandleMessage(UINT m, WPARAM w, LPARAM l) {
         break;
     case WM_APP_HALO:
         FollowHalo();
+        return 0;
+    case WM_APP_ZORDER:
+        KeepOnTop();
         return 0;
     case WM_APP_TRAY:
         switch (LOWORD(l)) {

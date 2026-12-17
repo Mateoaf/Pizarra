@@ -260,6 +260,21 @@ try {
   Comprueba ([W]::Yellow($cx - 320, $cy - 20, $cx + 170, $cy + 20) -lt 30) "Ctrl+Alt+L otra vez quita el láser"
   $fondo.Cierra(); $fondo = $null
   Memoria "el láser"
+  # 17. Una ventana «siempre encima» de otro programa que aparece después no tapa lo dibujado (ni la censura).
+  Pulsa 0x11, 0x12, 0x44
+  Start-Sleep -Milliseconds 300
+  $pts = @(); for ($i = 0; $i -le 30; $i++) { $pts += ,@(($cx - 150 + $i * 10), ($cy + 60)) }
+  Arrastra $pts
+  Pulsa 0x1B
+  Start-Sleep -Milliseconds 300
+  $y0 = [W]::Yellow($cx - 160, $cy + 40, $cx + 160, $cy + 80)
+  $fondo = [Fondo]::Abre($cx - 300, $cy - 100, 600, 300)
+  Start-Sleep -Milliseconds 600
+  $y1 = [W]::Yellow($cx - 160, $cy + 40, $cx + 160, $cy + 80)
+  Comprueba ($y0 -gt 300 -and $y1 -gt $y0 * 0.8) "Una ventana «siempre encima» que aparece luego queda debajo del trazo ($y0 -> $y1 píxeles)"
+  $fondo.Cierra(); $fondo = $null
+  Pulsa 0x11, 0x12, 0x42
+  Start-Sleep -Milliseconds 300
   # 12. Zoom congelado: Ctrl+Alt+Z amplía lo que hay (también un trazo), la rueda amplía más y Esc lo suelta.
   $fondo = [Fondo]::Abre(0, 0, [W]::GetSystemMetrics(0), [W]::GetSystemMetrics(1))
   Start-Sleep -Milliseconds 500
@@ -365,6 +380,9 @@ try {
   $cerrada = $app.WaitForExit(5000)
   $final = Get-Content $registro -Tail 1
   Comprueba ($cerrada -and $app.ExitCode -eq 0 -and $final -match "Pizarra termina") ("taskkill (sin /F) la cierra en orden: {0}" -f $(if ($cerrada) { "código $($app.ExitCode)" } else { "sigue viva" }))
+  # Privacidad: el registro no guarda lo que se ha escrito con el teclado ni lo que se ha copiado.
+  $todo = Get-Content $registro -Raw
+  Comprueba (-not ($todo -cmatch "HOLA") -and -not $todo.Contains("prueba de Pizarra")) "El registro no contiene lo escrito (HOLA) ni lo copiado"
 } catch { $mal++; "[ABORTADO] $_" }
 finally {
   Suelta

@@ -11,11 +11,11 @@ enum class S {
     Copy, MoreTools,
     MenuFocusRect, MenuTextMono, MenuTextBackground,
     MenuRounded, MenuHide, MenuHideBar, MenuSettings, MenuQuit,
-    CensorAsk, CensorRemove, CensorKeep, Copied, CopyFailed, CropHint,
     TrayShowBar, TrayHideBar, TrayAutostart,
     FirstUse,
     HotkeyBusy,
     ExcludeFailed,
+    CensorAsk, CensorRemove, CensorKeep, Copied, CopyFailed, CropHint,
     Count
 };
 

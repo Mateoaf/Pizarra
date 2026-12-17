@@ -14,7 +14,7 @@ Necesita Windows 10 versión 2004 o posterior, de 64 bits. `Pizarra.exe` se desc
 
 ### El aviso de Windows al abrirlo
 
-La versión 1.0.0 todavía no lleva firma digital, así que la primera vez Windows SmartScreen puede decir «Windows protegió su PC». Para abrirlo:
+La Pizarra todavía no lleva firma digital, así que la primera vez Windows SmartScreen puede decir «Windows protegió su PC». Para abrirlo:
 1. Pulsa **Más información**.
 2. Pulsa **Ejecutar de todas formas**.
 
@@ -48,7 +48,7 @@ Get-FileHash .\Pizarra.exe -Algorithm SHA256
 | Láser sin dejar de usar el ratón | `Ctrl+Alt+L` |
 | Ocultar las anotaciones | `Ctrl+Alt+H` |
 | Borrar todo | `Ctrl+Alt+B` |
-| Zoom | `Ctrl+Alt+Z` |
+| Zoom en vivo (un clic lo congela para dibujar) | `Ctrl+Alt+Z` |
 | Pizarra en blanco | `Ctrl+Alt+K` |
 | Notas privadas | `Ctrl+Alt+N` |
 
@@ -72,6 +72,17 @@ Get-FileHash .\Pizarra.exe -Algorithm SHA256
 | Copiar la pantalla · un recorte | `Ctrl+C` · `Ctrl+Mayús+C` |
 | Guardar · abrir una sesión | `Ctrl+S` · `Ctrl+O` |
 | Guardar como PNG | `Ctrl+Mayús+S` |
+
+## Zoom
+
+- **`Ctrl+Alt+Z` amplía la pantalla en vivo** con la lupa de Windows: lo de debajo sigue moviéndose, y tus dibujos y la censura se amplían con todo lo demás.
+  - La zona ampliada sigue al cursor; llevándolo a un borde, ves ese borde.
+  - La rueda amplía de 1× a 4×.
+  - `Esc` o `Ctrl+Alt+Z` vuelven a 1×.
+- **Un clic congela lo que se ve** y dibujas encima. Al salir, lo dibujado en el zoom se descarta y la imagen vuelve a su sitio.
+- **Zoom sobre la pantalla congelada:** pulsa `P` y luego `Ctrl+Alt+Z`. Ahí la vista se puede llevar a cualquier parte de la pantalla, y `Ctrl+rueda` cambia el grosor.
+- Si tienes abierta la Lupa de Windows, ciérrala antes: las dos usan la misma ampliación.
+- El zoom en vivo solo se ve si compartes **la pantalla entera**. Con el espejo, el público ve la ventana sin ampliar.
 
 En el botón «Más» de la barra están también:
 - la cuenta atrás y la vista a 720p;
@@ -103,7 +114,7 @@ Se guardan en `%APPDATA%\Pizarra`:
 - **Atajos.** No se pueden usar combinaciones que escriben un carácter con tu teclado (como `Ctrl+Alt+E`, que es `€` en el teclado español). Muchas de `Win` las reserva Windows.
 - **Sin probar:**
   - la presión de un lápiz real (sí con lápiz simulado);
-  - varios monitores a la vez, monitores 4K y pantallas giradas.
+  - varios monitores a la vez (también el zoom en vivo), monitores 4K y pantallas giradas.
 - **Memoria.** Con cientos de trazos cubriendo toda la pantalla usa bastante más memoria (unos 100 MB más).
 
 ## Quitarla

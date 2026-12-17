@@ -6,7 +6,7 @@ Free code signing provided by [SignPath.io](https://about.signpath.io/), certifi
 
 Only `Pizarra.exe`, as published in this repository's [releases](../../releases). It is built from the tagged source by the [`Compilar`](.github/workflows/compilar.yml) workflow on GitHub-hosted runners, and signed through SignPath without leaving that pipeline. Nothing built on a personal computer is signed.
 
-The unsigned build is reproducible: `python build.py dist` on the same commit gives the same SHA-256 that the workflow shows in its run summary (from version 1.0.1 on; 1.0.0 predates the fix).
+The unsigned build is reproducible: `python build.py dist` on the same commit gives the same SHA-256 that the workflow shows in its run summary (from version 1.1.0 on; 1.0.0 predates the fix).
 
 ## Team roles
 

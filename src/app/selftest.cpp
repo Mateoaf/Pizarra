@@ -1001,7 +1001,7 @@ int RunSelfTest(const std::wstring& reportPath) {
     grab();
     Check(markAt(cx - 100, cy) && markAt(cx + 100, cy) && !markAt(cx - 200, cy), "Control: las marcas se ven en su sitio");
     double memBefore = privateMb();
-    g_app.ToggleZoom();
+    g_app.ToggleFrozenZoom();
     Pump(450);  // la animación de entrada dura 0,2 s
     double memZoom = privateMb();
     grab();
@@ -1074,7 +1074,7 @@ int RunSelfTest(const std::wstring& reportPath) {
     double memAfter = privateMb();
     // Que no crezca con cada uso (subir la imagen de una vez dejaba 13 MB al controlador).
     for (int i = 0; i < 2; ++i) {
-        g_app.ToggleZoom();
+        g_app.ToggleFrozenZoom();
         Pump(400);
         g_app.Key(VK_ESCAPE);
         Pump(500);
@@ -1120,7 +1120,7 @@ int RunSelfTest(const std::wstring& reportPath) {
     };
     grab();
     leakFrame();
-    watchAll(500, [&] { g_app.ToggleZoom(); });                          // entrada animada
+    watchAll(500, [&] { g_app.ToggleFrozenZoom(); });                         // entrada animada
     watchAll(400, [&] { MoveMouse({center.x + 300, center.y + 150}); });  // recorrer la imagen
     watchAll(300, [&] { g_app.Wheel(120); });                             // ampliar
     watchAll(300, [&] { g_app.Wheel(120); });
@@ -1156,6 +1156,106 @@ int RunSelfTest(const std::wstring& reportPath) {
     bar = g_app.GetBar();
     bar->confirm.Close();
     Pump(150);
+
+    // 18b. Zoom en vivo: la lupa de Windows amplía la pantalla entera, y la captura lo ve.
+    {
+        bool wasDrawing = g_app.Drawing();
+        HWND la = mark(cx - 100, cy), lb = mark(cx + 100, cy);
+        MoveMouse(center);
+        Pump(250);
+        float mz = 0;
+        int mx = 0, my = 0;
+        g_app.ToggleZoom();
+        Pump(450);  // la animación de entrada dura 0,2 s
+        bool magOn = MagnifierTransform(&mz, &mx, &my);
+        grab();
+        Check(g_app.LiveZooming() && !g_app.LiveAnimating() && magOn && std::fabs(mz - 2) < 0.01f,
+              "El zoom en vivo se abre a 2x con la lupa de Windows", "%.2fx en (%d, %d)", mz, mx, my);
+        Check(!g_app.Zooming() && g_app.Drawing(), "El zoom en vivo no congela la pantalla");
+        Check(markAt(cx - 200, cy) && markAt(cx + 200, cy) && !markAt(cx - 100, cy),
+              "Zoom en vivo: la captura ve la pantalla ampliada alrededor del cursor");
+        DestroyWindow(lb);
+        Pump(250);
+        grab();
+        Check(markAt(cx - 200, cy) && !markAt(cx + 200, cy), "Zoom en vivo: lo de debajo sigue moviéndose");
+        Pump(200);
+        Counters l0 = g_counters;
+        Pump(1000);
+        Check(g_counters.commits == l0.commits && ActiveTimers() == 0, "Con el zoom en vivo y el ratón quieto no se hace nada",
+              "%ld commits, %d temporizadores", g_counters.commits - l0.commits, ActiveTimers());
+        g_app.Wheel(120);
+        PumpNow();
+        MagnifierTransform(&mz, &mx, &my);
+        Check(std::fabs(mz - 2.5f) < 0.01f, "En el zoom en vivo la rueda amplía", "%.2fx", mz);
+        for (int i = 0; i < 8; ++i) g_app.Wheel(120);
+        PumpNow();
+        MagnifierTransform(&mz, &mx, &my);
+        Check(std::fabs(mz - core::kZoomMax) < 0.01f, "El zoom en vivo llega como mucho a 4x", "%.2fx", mz);
+        for (int i = 0; i < 3; ++i) g_app.Wheel(-120);
+        PumpNow();
+        // El cursor en un borde enseña ese borde; la vista sigue al cursor sin temporizadores.
+        MoveMouse({mr.left + 2, mr.top + 2});
+        Pump(200);
+        MagnifierTransform(&mz, &mx, &my);
+        Check(mx - mr.left < 3 && my - mr.top < 3 && ActiveTimers() == 0, "Llevar el cursor a una esquina enseña esa esquina",
+              "(%d, %d)", mx - mr.left, my - mr.top);
+        MoveMouse({mr.right - 3, mr.bottom - 3});
+        Pump(200);
+        MagnifierTransform(&mz, &mx, &my);
+        Check(std::fabs(mx - mr.left + mw / mz - mw) < 3 && std::fabs(my - mr.top + mh / mz - mh) < 3,
+              "Y la esquina contraria, la contraria", "(%d, %d) a %.2fx", mx - mr.left, my - mr.top, mz);
+        MoveMouse(center);
+        Pump(200);
+        size_t strokes0 = g_app.Scene().Strokes().size();
+        drag(Seg({cx - 100, cy + 200}, {cx + 100, cy + 200}));
+        Check(g_app.Scene().Strokes().size() == strokes0 && g_app.LiveZooming(), "En el zoom en vivo un clic no dibuja");
+        g_app.Key('Z');  // las teclas de herramienta no hacen nada
+        Check(g_app.LiveZooming(), "Las teclas de la pizarra no cierran el zoom en vivo");
+        g_app.Key(VK_ESCAPE);
+        Pump(400);
+        bool still = MagnifierTransform(&mz, &mx, &my);
+        grab();
+        Check(!g_app.LiveZooming() && !still && markAt(cx - 100, cy) && !markAt(cx - 200, cy),
+              "Esc sale del zoom en vivo y la pantalla vuelve a 1x");
+        Check(g_app.Drawing() == wasDrawing && ActiveTimers() == 0 && (wasDrawing || g_app.CanvasCount() == 0),
+              "Tras el zoom en vivo no queda temporizador ni lienzo, y se vuelve al modo de antes", "%d temporizadores, %d lienzos",
+              ActiveTimers(), g_app.CanvasCount());
+        DestroyWindow(la);
+
+        // Sobre una censura: ningún fotograma deja ver lo tapado, ni al entrar, ni al moverse, ni al salir.
+        HWND secretL = MakeSecret(secS);
+        Pump(200);
+        g_app.AddStrokeForTest(surface, MakeStroke(core::Tool::Censor, {{(float)secM.left - 10, (float)secM.top - 10},
+                                                                        {(float)secM.right + 10, (float)secM.bottom + 10}},
+                                                   0, 0, 0xFF000000));
+        zf = zbad = zworst = 0;
+        grab();
+        leakFrame();
+        watchAll(500, [&] { g_app.ToggleZoom(); });
+        watchAll(400, [&] { MoveMouse({center.x + 300, center.y + 150}); });
+        watchAll(300, [&] { g_app.Wheel(120); });
+        watchAll(300, [&] { g_app.Wheel(120); });
+        watchAll(400, [&] { MoveMouse({center.x - 400, center.y - 200}); });
+        watchAll(500, [&] { g_app.Key(VK_ESCAPE); });
+        Check(zf > 10 && zbad == 0, "Zoom en vivo sobre una censura: tapa en todos los fotogramas",
+              "%ld fotogramas, %ld con fugas (máx. %ld)", zf, zbad, zworst);
+        Check(!g_app.LiveZooming() && !MagnifierTransform(&mz, &mx, &my), "Y al final la pantalla está a 1x");
+        // Ctrl+Alt+Z con la pantalla congelada: el zoom es sobre la imagen congelada, como siempre.
+        g_app.ToggleFreeze();
+        Pump(200);
+        g_app.ToggleZoom();
+        Pump(400);
+        Check(g_app.Zooming() && !g_app.LiveZooming(), "Con la pantalla congelada, el zoom es sobre la imagen congelada");
+        g_app.Key(VK_ESCAPE);
+        Pump(400);
+        DestroyWindow(secretL);
+        g_app.ClearAll();
+        g_app.ConfirmClearCensors(true);
+        bar = g_app.GetBar();
+        if (bar) bar->confirm.Close();
+        MoveMouse(center);
+        Pump(150);
+    }
 
     // 19. Pizarra: fondo, páginas, historial y «Borrar todo» por página.
     Pt sp0 = {cx - 300, cy - 200};

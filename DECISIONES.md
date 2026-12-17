@@ -424,3 +424,27 @@ Medidos en este equipo: Windows 11, 1920×1200 a 60 Hz, gráfica Intel.
 
   Comprobado: una copia sacada con CRLF, el trabajo de aquí y GitHub Actions (compilación número 5) dan la misma huella, `417318BA…`.
 - **Publicar la release:** el usuario pulsó un botón que creó una versión nueva desde la etiqueta, sin archivos, en vez de publicar el borrador. Hubo que borrarla y publicar el borrador. Si se repite, explicar el botón exacto.
+
+### Zoom en vivo (paso 1, pendiente de probar en Discord)
+
+- **Se recupera el zoom en vivo**, descartado en la fase 3, porque lo pide el usuario.
+  - Usa la lupa de Windows (`MagSetFullscreenTransform`, cargada con `GetProcAddress`). Lo de debajo sigue moviéndose.
+  - Windows amplía la pantalla entera, también el lienzo y la censura. Así se evita el bucle de capturarse a sí misma.
+- **`Ctrl+Alt+Z` y «Más» → «Zoom» abren el zoom en vivo.**
+  - El zoom congelado sigue en `P` y luego `Ctrl+Alt+Z`, que con la pantalla congelada amplía esa imagen.
+  - En el paso 3, un clic dentro del zoom en vivo lo congelará para dibujar.
+- **La vista sigue siempre la posición real del cursor** (`core::FollowCursor`). Windows amplía también el cursor, así que, si la vista se apartara, el cursor podría quedar fuera de la zona visible.
+- **Dentro del zoom en vivo no se dibuja.**
+  - Un clic no hace nada, y las teclas de la pizarra tampoco. `Esc` sale.
+  - La rueda amplía de 1× a 4×, también con Ctrl.
+- **Nunca se queda la pantalla ampliada.** La pantalla vuelve a 1×:
+  - al salir con `Esc`, el atajo o «Más» → «Zoom»;
+  - al salir del modo dibujo;
+  - al cambiar los monitores;
+  - al cerrar la app;
+  - si la app falla (en el filtro de excepciones);
+  - si se mata con `taskkill /F`: Windows lo hace solo al morir el proceso. Comprobado.
+
+  Al salir, la lupa se suelta y la biblioteca se descarga.
+- **Si la Lupa de Windows está abierta** (ventana `MagUIClass`), no se amplía: las dos usan la misma ampliación. Se avisa al usuario.
+- **Sin temporizadores en reposo.** Solo hay uno, durante la animación de entrada y de salida (0,2 s). La vista sigue al ratón con los mensajes del lienzo.

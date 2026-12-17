@@ -128,7 +128,11 @@ public:
     void ConfirmClearCensors(bool remove);
     void CopyScreen(bool crop);
     // present.cpp: zoom, congelar, pizarra, cuenta atrás, notas, vista del espectador y sesiones.
-    void ToggleZoom();
+    void ToggleZoom();       // zoom en vivo; desde «congelar», el zoom sobre esa imagen
+    void ToggleFrozenZoom();  // zoom sobre una imagen congelada
+    bool LiveZooming() const { return lz_.on; }
+    const core::ZoomView& LiveView() const { return lz_.view; }
+    bool LiveAnimating() const { return lz_.animating; }
     void ToggleFreeze();
     void ToggleBoard();
     void LeaveSpace();
@@ -309,6 +313,22 @@ private:
     void DropTemporalInk();            // la tinta temporal del espacio activo se va ya
     void TrimGraphics();
     void OnAnimTimer();
+    // Zoom en vivo (livezoom.cpp).
+    bool StartLiveZoom();
+    void StopLiveZoom(bool animate, bool leaveDraw = true);
+    void AnimateLive(double seconds);
+    void OnLiveTimer();
+    void LiveFollow(Canvas* c, core::Pt p);
+    void LiveWheel(int delta);
+    void SetLiveZoom(float zoom);
+    void ApplyLive();
+    struct LiveZoom {
+        bool on = false, leavesDraw = false, closing = false, animating = false;
+        int surface = -1;
+        core::ZoomView view;
+        float fromZoom = 1, toZoom = 1;
+        double animStart = 0, animSeconds = 0;
+    } lz_;
     void FollowHistoryPage(const std::vector<core::Change>& ch);
     bool ClockHit(Canvas* c, core::Pt screen) const;
     HWND DialogOwner();
@@ -465,6 +485,10 @@ bool EncodePng(const uint32_t* px, int w, int h, std::vector<uint8_t>* out);
 
 constexpr UINT_PTR kTimerInk = 10, kTimerPoll = 11, kTimerDisplay = 12, kTimerRecover = 13, kTimerSmart = 14,
                     kTimerLaser = 15, kTimerFocus = 16, kTimerView = 17, kTimerClock = 18, kTimerViewer = 19,
-                    kTimerNotes = 20, kTimerAnim = 21;
+                    kTimerNotes = 20, kTimerAnim = 21, kTimerLive = 22;
+constexpr double kZoomInSeconds = 0.2, kZoomOutSeconds = 0.16;
+// La lupa de Windows (livezoom.cpp): vuelve a 1x desde cualquier sitio, también si la app falla.
+void ResetMagnifierNow();
+bool MagnifierTransform(float* zoom, int* x, int* y);
 // Ritmo de pintado del láser y del foco: un fotograma cada ~16 ms, solo mientras se mueven.
 constexpr double kFrameSeconds = 0.015;

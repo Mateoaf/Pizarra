@@ -1,6 +1,6 @@
 ﻿# Prueba con entrada sintética sobre la app real: atajo, trazo con el ratón, Esc, foco, dibujo momentáneo,
 # menú radial, Mayús, forma inteligente, texto, borrador, foco en modo ratón y copiar; de la fase 3, zoom con la
-# rueda, congelar, páginas de la pizarra y escribir en las notas; láser en modo ratón.
+# rueda, congelar, páginas de la pizarra y escribir en las notas; láser en modo ratón; zoom en vivo.
 # Espera a que el usuario no toque el equipo y aborta si el lienzo no está bajo el cursor antes de pulsar.
 # Guarda y repone los ajustes, las notas y el texto del portapapeles del usuario.
 param([string]$Exe = "$PSScriptRoot\..\build\Pizarra.exe", [int]$Reposo = 10, [string]$Captura = "")
@@ -67,6 +67,15 @@ public static class W {
       for (int y = 0; y < b.Height; y++) for (int x = 0; x < b.Width; x++) { var c = b.GetPixel(x, y); if (c.R > 220 && c.G > 180 && c.B < 80) n++; }
       return n;
     }
+  }
+  // Ampliación de la lupa de Windows (el zoom en vivo): GDI no la ve, así que se pregunta a la lupa.
+  [DllImport("Magnification.dll")] static extern bool MagInitialize();
+  [DllImport("Magnification.dll")] static extern bool MagGetFullscreenTransform(out float z, out int x, out int y);
+  static bool magInit;
+  public static float Lupa() {
+    if (!magInit) magInit = MagInitialize();
+    float z; int x, y;
+    return MagGetFullscreenTransform(out z, out x, out y) ? z : -1;
   }
 }
 "@
@@ -275,7 +284,8 @@ try {
   $fondo.Cierra(); $fondo = $null
   Pulsa 0x11, 0x12, 0x42
   Start-Sleep -Milliseconds 300
-  # 12. Zoom congelado: Ctrl+Alt+Z amplía lo que hay (también un trazo), la rueda amplía más y Esc lo suelta.
+  # 12. Zoom en vivo: Ctrl+Alt+Z amplía la pantalla con la lupa de Windows, la rueda amplía más y Esc la devuelve
+  # a 1x. Después, el zoom congelado (P y Ctrl+Alt+Z): amplía lo que hay (también un trazo) y se dibuja en él.
   $fondo = [Fondo]::Abre(0, 0, [W]::GetSystemMetrics(0), [W]::GetSystemMetrics(1))
   Start-Sleep -Milliseconds 500
   [W]::SetCursorPos($cx, $cy) | Out-Null
@@ -290,8 +300,27 @@ try {
   [W]::SetCursorPos($cx, $cy) | Out-Null
   Pulsa 0x11, 0x12, 0x5A
   Start-Sleep -Milliseconds 500
+  $l1 = [W]::Lupa()
+  Comprueba ([Math]::Abs($l1 - 2) -lt 0.01) "Ctrl+Alt+Z: zoom en vivo a 2x ($l1)"
+  Comprueba ([W]::ClassAt($cx, $cy) -eq "PizarraLienzo") "En el zoom en vivo el lienzo recibe el ratón (para seguirlo)"
+  [W]::Wheel(120); Start-Sleep -Milliseconds 200
+  $l2 = [W]::Lupa()
+  [W]::Wheel(-120); Start-Sleep -Milliseconds 200
+  $l3 = [W]::Lupa()
+  Comprueba ([Math]::Abs($l2 - 2.5) -lt 0.01 -and [Math]::Abs($l3 - 2) -lt 0.01) "La rueda amplía y desamplía la pantalla en vivo ($l3 -> $l2)"
+  Pulsa 0x1B
+  Start-Sleep -Milliseconds 400
+  $l4 = [W]::Lupa()
+  Comprueba ([Math]::Abs($l4 - 1) -lt 0.01 -and [W]::ClassAt($cx, $cy) -ne "PizarraLienzo") "Esc devuelve la pantalla a 1x y vuelve al ratón ($l4)"
+  Memoria "el zoom en vivo"
+  Pulsa 0x11, 0x12, 0x44
+  Start-Sleep -Milliseconds 300
+  Pulsa 0x50
+  Start-Sleep -Milliseconds 300
+  Pulsa 0x11, 0x12, 0x5A
+  Start-Sleep -Milliseconds 500
   $z2 = & $caja
-  Comprueba ($z2 -gt $z1 * 3) "Ctrl+Alt+Z: el trazo se ve ampliado alrededor del cursor ($z1 -> $z2 píxeles)"
+  Comprueba ($z2 -gt $z1 * 3) "P y Ctrl+Alt+Z: el trazo se ve ampliado alrededor del cursor ($z1 -> $z2 píxeles)"
   Comprueba ([W]::ClassAt($cx, $cy) -eq "PizarraLienzo") "En el zoom se puede dibujar (el lienzo recibe el ratón)"
   [W]::Wheel(120); Start-Sleep -Milliseconds 300
   $z3 = [W]::Yellow($cx - 400, $cy - 400, $cx + 400, $cy + 100)
@@ -308,8 +337,10 @@ try {
   Memoria "abrir el zoom"
   Pulsa 0x1B
   Start-Sleep -Milliseconds 500
+  Pulsa 0x1B  # el zoom se abrió desde el modo dibujo: un Esc más para volver al ratón
+  Start-Sleep -Milliseconds 300
   Comprueba ($zd -gt 500 -and [W]::Yellow($cx - 120, $cy + 130, $cx + 120, $cy + 170) -lt 30 -and [Math]::Abs((& $caja) - $z1) -lt $z1 * 0.2) "Esc sale del zoom: lo dibujado en él se va y el trazo vuelve a su tamaño"
-  Comprueba ([W]::ClassAt($cx, $cy) -ne "PizarraLienzo") "Salir del zoom abierto desde el ratón vuelve al ratón"
+  Comprueba ([W]::ClassAt($cx, $cy) -ne "PizarraLienzo") "Y otro Esc vuelve al ratón"
   Memoria "salir del zoom"
   # 13. Congelar con P: lo de debajo puede cambiar sin que se vea.
   Pulsa 0x11, 0x12, 0x44

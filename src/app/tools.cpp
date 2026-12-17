@@ -123,6 +123,10 @@ float App::FontPxFor(int surface) const {
 }
 
 void App::Wheel(int delta) {
+    if (lz_.on) {  // en el zoom en vivo solo se amplía
+        LiveWheel(delta);
+        return;
+    }
     // En el zoom la rueda amplía; con Ctrl, cambia el grosor como siempre.
     if (Zooming() && !CtrlDown()) {
         ZoomWheel(delta);
@@ -368,6 +372,7 @@ void App::ResumeInk() {
 
 void App::PointerDown(Canvas* c, Pt screenPt, float pressure) {
     if (!Drawing() || c->Surface() != drawSurface_ || drag_ != Drag::None) return;
+    if (lz_.on) return;  // en el zoom en vivo no se dibuja: lo que se ve no está donde se pulsa
     if (mirrorPick_) {  // ventana espejo: este clic elige la ventana y no dibuja
         RECT r = c->Rect();
         HWND h = WindowAt({r.left + (LONG)screenPt.x, r.top + (LONG)screenPt.y});
@@ -939,6 +944,10 @@ bool App::Char(wchar_t ch) {
 
 void App::PointerHover(Canvas* c, Pt p) {
     if (!Drawing() || c->Surface() != drawSurface_) return;
+    if (lz_.on) {
+        LiveFollow(c, p);
+        return;
+    }
     if (Zooming() && c->Surface() == spaceSurface_) FollowZoom(c, p);
     if (mirrorPick_ && cropFrame_) {  // marco privado alrededor de la ventana que se elegiría
         RECT r = c->Rect(), f{};
@@ -1334,7 +1343,7 @@ void App::FollowFocus() {
 // ---------------------------------------------------------------- menú radial
 
 void App::RightDown(Canvas* c, POINT screen) {
-    if (!Drawing() || c->Surface() != drawSurface_ || drag_ != Drag::None || !radial_) return;
+    if (!Drawing() || c->Surface() != drawSurface_ || drag_ != Drag::None || !radial_ || lz_.on) return;
     if (editing_) FinishText();
     if (bar_) bar_->CloseTransient();
     radialGesture_ = true;
@@ -1570,6 +1579,7 @@ HCURSOR App::Cursor() {
     // En la prueba, un cursor invisible: si Windows lo pinta por software (por ejemplo, mientras se comparte la
     // pantalla), saldría en las capturas justo donde se miden los píxeles.
     if (selftest_) return TestCursor();
+    if (lz_.on) return LoadCursorW(nullptr, IDC_ARROW);  // en el zoom en vivo no se dibuja
     if (cropArmed_ || mirrorPick_) return LoadCursorW(nullptr, IDC_CROSS);
     switch (tool_) {
     case core::Tool::Text:
@@ -1620,6 +1630,10 @@ void App::UpdateCursor() {
 }
 
 bool App::Key(UINT vk) {
+    if (lz_.on) {  // en el zoom en vivo, Esc sale y las demás teclas no hacen nada
+        if (vk == VK_ESCAPE) StopLiveZoom(true);
+        return true;
+    }
     bool ctrl = CtrlDown(), shift = ShiftDown();
     if (editing_) {
         switch (vk) {

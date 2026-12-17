@@ -173,6 +173,9 @@ static constexpr Entry kText[] = {
     {S::SetOptRounded, L"Esquinas redondeadas", L"Rounded corners"},
     {S::SetOpenFile, L"Abrir el archivo de ajustes", L"Open the settings file"},
     {S::SetClose, L"Cerrar", L"Close"},
+    {S::LiveZoomBusy, L"La Lupa de Windows está abierta: ciérrala para usar el zoom", L"Windows Magnifier is open: close it to use zoom"},
+    {S::LiveZoomFailed, L"No se ha podido ampliar la pantalla", L"Could not magnify the screen"},
+    {S::HintLiveZoom, L"Zoom en vivo (%ls). Rueda: ampliar · Esc: salir", L"Live zoom (%ls). Wheel: zoom · Esc: exit"},
 };
 
 // Cada texto en la posición de su identificador: un error de orden no compila.

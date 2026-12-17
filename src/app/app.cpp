@@ -118,6 +118,7 @@ int App::Run(const Options& opt) {
     viewer_.reset();
     mirror_.reset();
     StopCountdown();
+    StopLiveZoom(false);
     if (Drawing()) LeaveDraw();
     ExitSpace(false);
     SetFocus(false);
@@ -265,7 +266,8 @@ void App::RecoverDevice() {
 }
 
 LONG WINAPI App::CrashFilter(EXCEPTION_POINTERS* e) {
-    // Si algo falla, el lienzo no puede quedarse tapando la pantalla ni bloqueando clics.
+    // Si algo falla, la pantalla no puede quedarse ampliada, ni el lienzo tapándola o bloqueando clics.
+    ResetMagnifierNow();
     for (Monitor& m : g_app.monitors_)
         if (m.canvas && m.canvas->Hwnd()) ShowWindow(m.canvas->Hwnd(), SW_HIDE);
     // Código y dirección relativa al ejecutable (se traduce con build\Pizarra.map): nada del usuario.
@@ -635,6 +637,7 @@ void App::RefreshMonitors() {
         std::wstring device;
         RECT rect;
     };
+    if (lz_.on) StopLiveZoom(false);  // cambia la geometría de los monitores: fuera la ampliación
     if (space_ != Space::Screen) {  // cambia la geometría de los monitores: fuera el espacio
         spaceLeavesDraw_ = false;
         ExitSpace(false);
@@ -848,6 +851,7 @@ void App::EnterDraw(HMONITOR h) {
 
 void App::LeaveDraw() {
     if (!Drawing()) return;
+    if (lz_.on) StopLiveZoom(false, false);  // el zoom en vivo solo existe en modo dibujo
     if (space_ != Space::Screen) {  // el zoom, congelar y la pizarra solo existen en modo dibujo
         spaceLeavesDraw_ = false;
         ExitSpace(true);
@@ -1012,6 +1016,7 @@ LRESULT App::HandleMessage(UINT m, WPARAM w, LPARAM l) {
             RenderSpace();
             break;
         case kTimerAnim: OnAnimTimer(); break;
+        case kTimerLive: OnLiveTimer(); break;
         case kTimerClock: OnClockTimer(); break;
         case kTimerDisplay:
             StopTimer(hwnd_, kTimerDisplay);

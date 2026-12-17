@@ -29,6 +29,7 @@ enum class S {
     SetPress, SetBusy, SetDuplicate, SetTypes, SetInvalid, SetChanged, SetDrawing, SetColors, SetColorHint, SetReset,
     SetWidth, SetInkWait, SetInkFade, SetClock, SetOptions, SetOptClicks, SetOptHalo, SetOptKeys, SetOptFocusRect,
     SetOptMono, SetOptTextBg, SetOptRounded, SetOpenFile, SetClose,
+    LiveZoomBusy, LiveZoomFailed, HintLiveZoom,
     Count
 };
 

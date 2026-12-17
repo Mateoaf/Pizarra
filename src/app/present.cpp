@@ -24,7 +24,6 @@ using core::Stroke;
 
 namespace {
 
-constexpr double kZoomInSeconds = 0.2, kZoomOutSeconds = 0.16;
 
 // Captura de GDI en un mapa de bits propio: compone lo que se ve y deja fuera las ventanas privadas.
 struct Shot {
@@ -150,6 +149,12 @@ bool App::EnterSpace(Space sp, bool zoom) {
         StopTimer(hwnd_, kTimerAnim);
         if (Canvas* d = CanvasFor(dropSurface_)) d->DropBackdrop();
         dropSurface_ = -1;
+    }
+    // Del zoom en vivo a un espacio: la ampliación se quita y el espacio hereda si hay que volver al ratón.
+    if (lz_.on) {
+        bool leaves = lz_.leavesDraw;
+        StopLiveZoom(false, false);
+        if (leaves) spaceLeavesDraw_ = true;
     }
     // Cambiar de un espacio a otro conserva si al final hay que volver al ratón.
     bool enteredDraw = spaceLeavesDraw_;
@@ -313,6 +318,27 @@ void App::ExitSpace(bool animate) {
 }
 
 void App::ToggleZoom() {
+    // El atajo y «Más» → «Zoom»: zoom en vivo. Con la pantalla congelada, el zoom es sobre esa imagen.
+    if (lz_.on) {
+        StopLiveZoom(true);
+        return;
+    }
+    if (space_ == Space::Frozen) {
+        ToggleFrozenZoom();
+        return;
+    }
+    if (space_ != Space::Screen) {  // desde la pizarra: se cierra y se amplía la pantalla
+        bool leaves = spaceLeavesDraw_;
+        spaceLeavesDraw_ = false;
+        ExitSpace(false);
+        if (StartLiveZoom()) lz_.leavesDraw = lz_.leavesDraw || leaves;
+        else if (leaves) LeaveDraw();
+        return;
+    }
+    StartLiveZoom();
+}
+
+void App::ToggleFrozenZoom() {
     if (Zooming()) {
         LeaveSpace();
         return;

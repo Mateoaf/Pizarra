@@ -365,7 +365,7 @@ std::wstring SegLabel(Cmd c) {
 
 bool SegActive(Cmd c) {
     switch (c) {
-    case Cmd::MenuZoom: return g_app.Zooming();
+    case Cmd::MenuZoom: return g_app.Zooming() || g_app.LiveZooming();
     case Cmd::MenuFreeze: return g_app.FrozenStill();
     case Cmd::MenuBoard: return g_app.OnBoard();
     case Cmd::MenuBoardDark: return g_app.GetBoardStyle() == BoardStyle::Dark;
@@ -384,7 +384,7 @@ bool SegActive(Cmd c) {
 
 std::wstring Hint(Cmd c) {
     switch (c) {
-    case Cmd::MenuZoom: return Fmt(S::HintZoom, g_app.HotkeyText(HotkeyId::Zoom));
+    case Cmd::MenuZoom: return Fmt(S::HintLiveZoom, g_app.HotkeyText(HotkeyId::Zoom));
     case Cmd::MenuFreeze: return Tx(S::HintFreeze);
     case Cmd::MenuBoard: return Fmt(S::HintBoard, g_app.HotkeyText(HotkeyId::Board));
     case Cmd::MenuBoardDark:

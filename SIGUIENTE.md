@@ -5,7 +5,7 @@ Leer esto primero; luego `CLAUDE.md`. El uso para el usuario final está en `REA
 ## Dónde estamos (2026-12-17)
 
 - **Fases 0 a 5 terminadas: versión 1.0.0.** Todo está en commits locales, sin subir a ningún remoto.
-- **Para repartir:** `build.py dist` deja `dist\Pizarra.exe` (756 KB) y `dist\Pizarra.exe.sha256`. En el mismo equipo da siempre la misma huella; entre equipos todavía no (saltos de línea y compresión del icono).
+- **Para repartir:** `build.py dist` deja `dist\Pizarra.exe` (756 KB) y `dist\Pizarra.exe.sha256`. La compilación es reproducible entre equipos desde el commit «Compilación reproducible entre equipos»: GitHub y este equipo dan la misma huella. La 1.0.0 publicada es anterior y no coincide.
 - **Última pasada, todas correctas:**
   - 422 pruebas del núcleo;
   - 242 de integración;

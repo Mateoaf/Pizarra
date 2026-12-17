@@ -417,5 +417,10 @@ Medidos en este equipo: Windows 11, 1920×1200 a 60 Hz, gráfica Intel.
   - los saltos de línea: GitHub saca los archivos con CRLF, y aquí varios están en LF. El manifiesto, por ejemplo, va dentro del exe byte a byte;
   - el icono de 256 en PNG: lo comprime `zlib`, que cambia con la versión de Python (3.13 en GitHub, 3.14 aquí).
 
-  Arreglo pendiente: un `.gitattributes` que fije los saltos de línea, y el icono generado una vez y guardado en el repositorio.
+  **Arreglado:**
+  - `.gitattributes` fija LF en todos los archivos de texto;
+  - el icono se genera una vez (`build.py icono`) y se guarda en `src/app/app.ico`;
+  - el flujo de GitHub escribe la huella en el resumen de cada compilación. Solo se ve con la sesión iniciada; las releases sin firma la publican a la vista de todos.
+
+  Comprobado: una copia sacada con CRLF, el trabajo de aquí y GitHub Actions (compilación número 5) dan la misma huella, `417318BA…`.
 - **Publicar la release:** el usuario pulsó un botón que creó una versión nueva desde la etiqueta, sin archivos, en vez de publicar el borrador. Hubo que borrarla y publicar el borrador. Si se repite, explicar el botón exacto.

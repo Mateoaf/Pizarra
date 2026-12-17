@@ -131,7 +131,7 @@ python -m venv .venv
 
 El resultado queda en `dist\Pizarra.exe`, con su huella en `dist\Pizarra.exe.sha256`.
 
-En el mismo equipo, compilar el mismo código da siempre la misma huella. Entre equipos distintos todavía no: cambian los saltos de línea de los archivos y la compresión del icono según la versión de Python.
+La compilación es reproducible: el mismo código da exactamente el mismo exe en cualquier equipo, y por tanto la misma huella que el exe sin firmar que compila GitHub. Así cualquiera puede comprobar que lo publicado sale del código. La 1.0.0 es la excepción: se publicó antes de este arreglo.
 
 Las pruebas se pasan con `build.py test`, `tests\entrada_real.ps1` y `tests\medidas.ps1`.
 

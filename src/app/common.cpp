@@ -110,6 +110,12 @@ void StopTimer(HWND h, UINT_PTR id) {
 
 int ActiveTimers() { return (int)g_timers.size(); }
 
+bool ReduceAnimations() {
+    BOOL on = TRUE;
+    SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &on, 0);
+    return !on;
+}
+
 HCURSOR TestCursor() {
     static HCURSOR c = [] {
         BYTE andMask[32 * 4], xorMask[32 * 4];

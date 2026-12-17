@@ -56,6 +56,10 @@ public:
     void SetHalo(bool on);
     int HaloSurface() const { return haloSurface_; }
     void ClickRingForTest(bool right) { ClickRing(right); }
+    bool ShowKeys() const { return keysOn_; }
+    void SetShowKeys(bool on);
+    bool RawKeyboardActive() const { return rawKeyboard_; }
+    int KeysSurface() const { return keysSurface_; }
     bool PointerOn() const { return pointerOn_; }  // láser en modo ratón (Ctrl+Alt+L)
     bool FocusRect() const { return focusRect_; }
     bool TextMono() const { return textMono_; }
@@ -246,6 +250,9 @@ private:
     void SetRawInput(bool on);
     void UpdateRawInput() { SetRawInput(focusOn_ || pointerOn_ || clicksOn_ || haloOn_); }
     void OnRawInput(HRAWINPUT h);
+    void OnRawKey(const RAWKEYBOARD& k);
+    void SetRawKeyboard(bool on);
+    void ShowShortcut(const std::wstring& text);
     void ClickRing(bool right);
     void FollowHalo();
     void AddLaserPoint(Canvas* c, core::Pt p);
@@ -380,6 +387,12 @@ private:
     // Resaltar clics (aros) y cursor (halo), para los que miran. Monitor del último aro y del halo (-1: ninguno).
     bool clicksOn_ = false, haloOn_ = false, haloPending_ = false;
     int ringSurface_ = -1, haloSurface_ = -1;
+    // Mostrar atajos: solo la tecla de la última combinación enseñada (para no repetirla al mantenerla pulsada),
+    // el monitor de la burbuja y dónde está pintada. No se guarda ninguna pulsación.
+    bool keysOn_ = false, rawKeyboard_ = false;
+    int keysHeldVk_ = 0, keysSurface_ = -1;
+    unsigned keyMods_ = 0;  // modificadores pulsados, según la propia entrada (Ctrl, Alt, Mayús y Win, izquierdo y derecho)
+    core::Box keysDrawn_{};
     int focusSizeRef_ = 240;      // diámetro a 720p
     int focusSurface_ = -1;
     // Menú radial.

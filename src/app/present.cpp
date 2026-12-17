@@ -24,12 +24,6 @@ using core::Stroke;
 
 namespace {
 
-bool ReduceAnimations() {
-    BOOL on = TRUE;
-    SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &on, 0);
-    return !on;
-}
-
 constexpr double kZoomInSeconds = 0.2, kZoomOutSeconds = 0.16;
 
 // Captura de GDI en un mapa de bits propio: compone lo que se ve y deja fuera las ventanas privadas.

@@ -147,6 +147,19 @@ void Layer::AnimateOpacity(float from, double seconds) {
     effect_->SetOpacity(a.get());
 }
 
+void Layer::Flash(double hold, double fade) {
+    if (!effect_) return;
+    Com<IDCompositionAnimation> a;
+    if (FAILED(g_gfx.dcomp->CreateAnimation(a.put()))) {
+        effect_->SetOpacity(1.f);
+        return;
+    }
+    a->AddCubic(0, 1.f, 0, 0, 0);
+    if (fade > 0) a->AddCubic(hold, 1.f, (float)(-1 / fade), 0, 0);
+    a->End(hold + fade, 0);
+    effect_->SetOpacity(a.get());
+}
+
 void Layer::Blink(double seconds) {
     if (!effect_) return;
     Com<IDCompositionAnimation> a;

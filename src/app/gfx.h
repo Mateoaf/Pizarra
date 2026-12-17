@@ -46,6 +46,7 @@ public:
     void SetOpacity(float o);
     void AnimateOpacity(float from, double seconds);  // baja de `from` a 0
     void Blink(double seconds);                       // parpadea y se queda apagada
+    void Flash(double hold, double fade);             // se ve `hold` segundos y se apaga en `fade`
     int Width() const { return w_; }
     int Height() const { return h_; }
 

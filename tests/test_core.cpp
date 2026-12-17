@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <string>
 
+#include "core/keys.h"
 #include "core/geom.h"
 #include "core/ink.h"
 #include "core/json.h"
@@ -756,6 +757,37 @@ static void Sessions() {
     NEAR(g.pts[0].x, 3);
 }
 
+void Shortcuts() {
+    auto key = [](int vk, bool ctrl, bool alt, bool shift, bool win, bool altGr = false, wchar_t ch = 0) {
+        KeyPress k;
+        k.vk = vk, k.ctrl = ctrl, k.alt = alt, k.shift = shift, k.win = win, k.altGr = altGr, k.ch = ch;
+        return k;
+    };
+    CHECK(ShortcutText(key('S', true, false, true, false), true) == L"Ctrl + Mayús + S");
+    CHECK(ShortcutText(key('S', true, false, true, false), false) == L"Ctrl + Shift + S");
+    CHECK(ShortcutText(key(0x09, false, true, false, false), true) == L"Alt + Tab");
+    CHECK(ShortcutText(key('D', false, false, false, true), true) == L"Win + D");
+    CHECK(ShortcutText(key(0x25, true, false, true, false), true) == L"Ctrl + Mayús + ←");
+    CHECK(ShortcutText(key(0x74, true, false, false, false), true) == L"Ctrl + F5");
+    CHECK(ShortcutText(key(0xBB, true, false, false, false, false, L'+'), true) == L"Ctrl + +");
+    CHECK(ShortcutText(key(0xC0, true, false, false, false, false, L'ñ'), true) == L"Ctrl + Ñ");
+    // Nunca texto normal: letras solas, Mayús + letra, F-teclas o Intro sin Ctrl/Alt/Win.
+    CHECK(ShortcutText(key('A', false, false, false, false), true).empty());
+    CHECK(ShortcutText(key('A', false, false, true, false), true).empty());
+    CHECK(ShortcutText(key(0x0D, false, false, false, false), true).empty());
+    CHECK(ShortcutText(key(0x74, false, false, true, false), true).empty());
+    CHECK(ShortcutText(key('7', false, false, true, false), true).empty());
+    // AltGr (Ctrl + Alt derecho en el teclado español) escribe caracteres: @, €, #...
+    CHECK(ShortcutText(key('2', true, true, false, false, true), true).empty());
+    CHECK(ShortcutText(key('E', true, true, false, false, true), true).empty());
+    // Solo modificadores, o teclas sin nombre: nada.
+    CHECK(ShortcutText(key(0x11, true, false, false, false), true).empty());
+    CHECK(ShortcutText(key(0xA4, false, true, false, false), true).empty());
+    CHECK(ShortcutText(key(0x5B, false, false, false, true), true).empty());
+    CHECK(ShortcutText(key(0xFF, true, false, false, false), true).empty());
+    CHECK(ShortcutText(key(0xE5, true, false, false, false), true).empty());
+}
+
 int main() {
     Geometry();
     Widths();
@@ -775,6 +807,7 @@ int main() {
     Zoom();
     JsonText();
     Sessions();
+    Shortcuts();
     std::printf("%d comprobaciones, %d fallos\n", g_checks, g_fails);
     return g_fails ? 1 : 0;
 }

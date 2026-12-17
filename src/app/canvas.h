@@ -69,6 +69,10 @@ public:
     void HideHalo();
     bool HaloVisible() const { return haloOn_; }
 
+    // Mostrar atajos: burbuja con la combinación, que DWM apaga sola.
+    void DrawKeys(core::Box dirty, const PaintFn& paint, double hold, double fade);
+    void ClearKeys();
+
     // Cuenta atrás: capa propia encima de todo.
     void DrawClock(core::Box dirty, const PaintFn& paint);
     void ClearClock();
@@ -105,7 +109,7 @@ private:
     Com<IDCompositionVisual2> root_, annot_;
     Com<IDCompositionEffectGroup> annotEffect_;
     LayerSet screen_, space_;
-    Layer live_, laser_, clock_;
+    Layer live_, laser_, keys_, clock_;
     bool hidden_ = false;
     // Espacio.
     Com<IDCompositionVisual2> spaceRoot_, backdrop_, spaceAnnot_;

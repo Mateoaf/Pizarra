@@ -13,6 +13,7 @@
 #include "app/gfx.h"
 #include "app/icons.h"
 #include "app/mirror.h"
+#include "core/keys.h"
 #include "app/notes.h"
 #include "app/render.h"
 #include "app/selftest.h"
@@ -104,6 +105,7 @@ int App::Run(const Options& opt) {
         FirstUse();
     }
     UpdateRawInput();  // resaltar clics y halo, si están puestos
+    SetRawKeyboard(keysOn_);
     FollowHalo();
     int code = selftest_ ? RunSelfTest(opt.report) : Loop();
 
@@ -285,6 +287,7 @@ void App::LoadSettings() {
     textBackground_ = settings_.GetBool("texto_fondo", false);
     clicksOn_ = settings_.GetBool("resaltar_clics", false);
     haloOn_ = settings_.GetBool("halo_cursor", false);
+    keysOn_ = settings_.GetBool("mostrar_atajos", false);
     std::string style = settings_.Get("pizarra_fondo", "oscura");
     boardStyle_ = BoardStyle::Dark;
     for (int i = 0; i < 3; ++i)
@@ -318,6 +321,7 @@ void App::SaveSettings() {
     settings_.SetBool("texto_fondo", textBackground_);
     settings_.SetBool("resaltar_clics", clicksOn_);
     settings_.SetBool("halo_cursor", haloOn_);
+    settings_.SetBool("mostrar_atajos", keysOn_);
     settings_.Set("pizarra_fondo", kBoardStyle[(int)boardStyle_]);
     settings_.SetBool("pizarra_cuadricula", boardGrid_);
     if (!settings_.Has("cuenta_atras_minutos")) settings_.SetInt("cuenta_atras_minutos", countdownCustom_);
@@ -346,6 +350,7 @@ void App::ReloadSettingsIfChanged() {
 void App::ApplySettings(bool warnHotkeys) {
     RegisterHotkeys(warnHotkeys);
     UpdateRawInput();
+    SetRawKeyboard(keysOn_);
     FollowHalo();
     UpdateCursor();
     if (bar_) {
@@ -569,7 +574,8 @@ void App::ReleaseIdleCanvases() {
             m.surface != dropSurface_ && m.surface != clockSurface_ &&
             !(focusOn_ && m.surface == focusSurface_) && m.canvas.get() != laserCanvas_ &&
             !(editing_ && m.canvas.get() == textCanvas_) && !(mirror_ && m.surface == mirror_->Surface()) &&
-            !(clicksOn_ && m.surface == ringSurface_) && !(haloOn_ && m.surface == haloSurface_)) {
+            !(clicksOn_ && m.surface == ringSurface_) && !(haloOn_ && m.surface == haloSurface_) &&
+            !(keysOn_ && m.surface == keysSurface_)) {
             m.canvas->Destroy();
             m.canvas.reset();
         }

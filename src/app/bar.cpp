@@ -286,7 +286,7 @@ const MenuRow kRows[] = {
     {Cmd::MenuTextMono, false},
     {Cmd::MenuTextBackground, false},
     {Cmd::MenuRounded, false},
-    {Cmd::None, false, S::MenuShow, {Cmd::MenuClicks, Cmd::MenuHalo}, 2},
+    {Cmd::None, false, S::MenuShow, {Cmd::MenuClicks, Cmd::MenuHalo, Cmd::MenuKeys}, 3},
     {Cmd::None, true, S::Count, {Cmd::MenuZoom, Cmd::MenuFreeze, Cmd::MenuBoard}, 3},
     {Cmd::None, false, S::MenuBackground, {Cmd::MenuBoardDark, Cmd::MenuBoardLight, Cmd::MenuBoardTranslucent, Cmd::MenuBoardGrid}, 4},
     {Cmd::None, false, S::MenuClock, {Cmd::MenuClock1, Cmd::MenuClock3, Cmd::MenuClock5, Cmd::MenuClock10, Cmd::MenuClockCustom}, 5},
@@ -355,6 +355,7 @@ std::wstring SegLabel(Cmd c) {
     case Cmd::MenuMirror: return Tx(S::MenuMirror);
     case Cmd::MenuClicks: return Tx(S::MenuClicks);
     case Cmd::MenuHalo: return Tx(S::MenuHalo);
+    case Cmd::MenuKeys: return Tx(S::MenuKeys);
     case Cmd::MenuSave: return Tx(S::MenuSave);
     case Cmd::MenuOpen: return Tx(S::MenuOpen);
     case Cmd::MenuPng: return Tx(S::MenuPng);
@@ -376,6 +377,7 @@ bool SegActive(Cmd c) {
     case Cmd::MenuMirror: return g_app.MirrorVisible() || g_app.MirrorPicking();
     case Cmd::MenuClicks: return g_app.ClickRings();
     case Cmd::MenuHalo: return g_app.Halo();
+    case Cmd::MenuKeys: return g_app.ShowKeys();
     default: return false;
     }
 }
@@ -400,6 +402,7 @@ std::wstring Hint(Cmd c) {
     case Cmd::MenuMirror: return Tx(S::HintMirror);
     case Cmd::MenuClicks: return Tx(S::HintClicks);
     case Cmd::MenuHalo: return Tx(S::HintHalo);
+    case Cmd::MenuKeys: return Tx(S::HintKeys);
     case Cmd::MenuSave: return Tx(S::HintSave);
     case Cmd::MenuOpen: return Tx(S::HintOpen);
     case Cmd::MenuPng: return Tx(S::HintPng);
@@ -583,6 +586,7 @@ LRESULT Menu::Proc(UINT m, WPARAM w, LPARAM l) {
         case Cmd::MenuMirror: g_app.ToggleMirror(); break;
         case Cmd::MenuClicks: g_app.SetClickRings(!g_app.ClickRings()); break;
         case Cmd::MenuHalo: g_app.SetHalo(!g_app.Halo()); break;
+        case Cmd::MenuKeys: g_app.SetShowKeys(!g_app.ShowKeys()); break;
         case Cmd::MenuSave: g_app.SaveSession(); break;
         case Cmd::MenuOpen: g_app.OpenSession(); break;
         case Cmd::MenuPng: g_app.SavePng(); break;

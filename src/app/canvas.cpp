@@ -59,7 +59,7 @@ bool Canvas::Create(int surface, RECT rc, bool annotationsHidden) {
     if (!laser_.Create(root_.get(), w, h, false)) return false;
     HR(dev->CreateVisual(pointerRoot_.put()));  // aros de los clics y halo (vacío hasta que hacen falta)
     HR(root_->AddVisual(pointerRoot_.get(), FALSE, nullptr));
-    if (!clock_.Create(root_.get(), w, h, true)) return false;
+    if (!keys_.Create(root_.get(), w, h, true) || !clock_.Create(root_.get(), w, h, true)) return false;
     SetAnnotationsHidden(annotationsHidden);
     ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
     Raise();
@@ -73,6 +73,7 @@ void Canvas::Destroy() {
     screen_.censor.Release();
     live_.Release();
     laser_.Release();
+    keys_.Release();
     clock_.Release();
     spaceRoot_.reset();
     for (auto& r : focusRect_) r.reset();
@@ -189,6 +190,16 @@ void Canvas::ClearLive() { live_.Trim(); }
 void Canvas::ClearTemporal() { Active().temporal.Trim(); }
 void Canvas::FadeTemporal(float from, double seconds) { Active().temporal.AnimateOpacity(from, seconds); }
 void Canvas::ResetTemporalOpacity() { Active().temporal.SetOpacity(1.f); }
+
+void Canvas::DrawKeys(Box dirty, const PaintFn& paint, double hold, double fade) {
+    ID2D1DeviceContext* dc = keys_.Begin(ToRect(dirty));
+    if (!dc) return;
+    paint(dc);
+    keys_.End();
+    keys_.Flash(hold, fade);
+}
+
+void Canvas::ClearKeys() { keys_.Trim(); }
 
 void Canvas::DrawLaser(Box dirty, const PaintFn& paint) {
     ID2D1DeviceContext* dc = laser_.Begin(ToRect(dirty));

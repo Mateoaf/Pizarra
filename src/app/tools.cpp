@@ -12,21 +12,18 @@
 #include "app/canvas.h"
 #include "app/gfx.h"
 #include "app/icons.h"
+#include "app/mirror.h"
+#include "app/panel.h"
 #include "app/radial.h"
 #include "app/render.h"
 #include "app/text.h"
+#include "core/keys.h"
 
 using core::Box;
 using core::Pt;
 using core::Stroke;
 
 namespace {
-
-bool ReduceAnimations() {
-    BOOL on = TRUE;
-    SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &on, 0);
-    return !on;
-}
 
 bool ShiftDown() { return GetKeyState(VK_SHIFT) < 0; }
 bool CtrlDown() { return GetKeyState(VK_CONTROL) < 0; }
@@ -1061,6 +1058,10 @@ void App::OnRawInput(HRAWINPUT h) {
     RAWINPUT ri;
     UINT size = sizeof ri;
     if (GetRawInputData(h, RID_INPUT, &ri, &size, sizeof(RAWINPUTHEADER)) == (UINT)-1) return;
+    if (ri.header.dwType == RIM_TYPEKEYBOARD) {
+        if (keysOn_) OnRawKey(ri.data.keyboard);
+        return;
+    }
     if (ri.header.dwType != RIM_TYPEMOUSE) return;
     USHORT b = ri.data.mouse.usButtonFlags;
     if (clicksOn_ && (b & (RI_MOUSE_LEFT_BUTTON_DOWN | RI_MOUSE_RIGHT_BUTTON_DOWN | RI_MOUSE_MIDDLE_BUTTON_DOWN)))
@@ -1069,6 +1070,149 @@ void App::OnRawInput(HRAWINPUT h) {
         haloPending_ = true;
         PostMessageW(hwnd_, WM_APP_HALO, 0, 0);
     }
+}
+
+// ---------------------------------------------------------------- mostrar atajos
+
+void App::SetShowKeys(bool on) {
+    keysOn_ = on;
+    SetRawKeyboard(on);
+    keysHeldVk_ = 0;
+    if (!on) {
+        if (Canvas* c = CanvasFor(keysSurface_)) c->ClearKeys();
+        keysSurface_ = -1;
+        keysDrawn_ = {};
+        ReleaseIdleCanvases();
+        g_gfx.Commit();
+    }
+    SaveSettings();
+    if (bar_) bar_->Refresh();
+}
+
+namespace {
+enum : unsigned { kLCtrl = 1, kRCtrl = 2, kLAlt = 4, kRAlt = 8, kLShift = 16, kRShift = 32, kLWin = 64, kRWin = 128 };
+}
+
+void App::SetRawKeyboard(bool on) {
+    if (on == rawKeyboard_) return;
+    // El teclado solo mientras «Mostrar atajos» está puesto. Sin RIDEV_NOLEGACY: las ventanas reciben sus teclas.
+    RAWINPUTDEVICE rid{0x01, 0x06, (DWORD)(on ? RIDEV_INPUTSINK : RIDEV_REMOVE), on ? hwnd_ : nullptr};
+    if (!RegisterRawInputDevices(&rid, 1, sizeof rid)) {
+        Log("RegisterRawInputDevices(teclado) falló: %lu", GetLastError());
+        return;
+    }
+    rawKeyboard_ = on;
+    keysHeldVk_ = 0;
+    keyMods_ = 0;
+    if (on) {  // lo que ya esté pulsado al empezar
+        const struct {
+            int vk;
+            unsigned bit;
+        } mods[] = {{VK_LCONTROL, kLCtrl}, {VK_RCONTROL, kRCtrl}, {VK_LMENU, kLAlt},  {VK_RMENU, kRAlt},
+                    {VK_LSHIFT, kLShift},  {VK_RSHIFT, kRShift},  {VK_LWIN, kLWin},   {VK_RWIN, kRWin}};
+        for (const auto& m : mods)
+            if (GetAsyncKeyState(m.vk) & 0x8000) keyMods_ |= m.bit;
+    }
+}
+
+void App::OnRawKey(const RAWKEYBOARD& k) {
+    // Cada pulsación se decide aquí y se olvida: nada se guarda, se cuenta ni va al registro. Los modificadores se
+    // siguen con la propia entrada: al procesar este mensaje, el estado actual del teclado puede ir ya por delante.
+    bool up = (k.Flags & RI_KEY_BREAK) != 0, e0 = (k.Flags & RI_KEY_E0) != 0;
+    unsigned bit = 0;
+    switch (k.VKey) {
+    case VK_CONTROL: bit = e0 ? kRCtrl : kLCtrl; break;
+    case VK_LCONTROL: bit = kLCtrl; break;
+    case VK_RCONTROL: bit = kRCtrl; break;
+    case VK_MENU: bit = e0 ? kRAlt : kLAlt; break;
+    case VK_LMENU: bit = kLAlt; break;
+    case VK_RMENU: bit = kRAlt; break;
+    case VK_SHIFT: bit = k.MakeCode == 0x36 ? kRShift : kLShift; break;
+    case VK_LSHIFT: bit = kLShift; break;
+    case VK_RSHIFT: bit = kRShift; break;
+    case VK_LWIN: bit = kLWin; break;
+    case VK_RWIN: bit = kRWin; break;
+    }
+    if (bit) {
+        keyMods_ = up ? keyMods_ & ~bit : keyMods_ | bit;
+        return;
+    }
+    if (up) {
+        if (k.VKey == keysHeldVk_) keysHeldVk_ = 0;
+        return;
+    }
+    if (k.VKey == keysHeldVk_) return;  // repetición de la tecla mantenida
+    core::KeyPress p;
+    p.vk = k.VKey;
+    p.ctrl = keyMods_ & (kLCtrl | kRCtrl);
+    p.alt = keyMods_ & (kLAlt | kRAlt);
+    p.shift = keyMods_ & (kLShift | kRShift);
+    p.win = keyMods_ & (kLWin | kRWin);
+    p.altGr = keyMods_ & kRAlt;
+    if (!p.ctrl && !p.alt && !p.win) return;  // lo normal: texto que no se mira
+    p.ch = (wchar_t)(MapVirtualKeyW(k.VKey, MAPVK_VK_TO_CHAR) & 0xFFFF);
+    std::wstring text = core::ShortcutText(p, lang_ == "es");
+    if (text.empty()) return;
+    keysHeldVk_ = k.VKey;
+    ShowShortcut(text);
+}
+
+void App::ShowShortcut(const std::wstring& text) {
+    // Dónde: dentro de la ventana reflejada si hay espejo (es lo que se comparte); si no, abajo en el centro del
+    // monitor de la ventana activa.
+    RECT area{};
+    HMONITOR hm = nullptr;
+    if (mirror_ && IsWindow(mirror_->Source()) && !IsIconic(mirror_->Source())) {
+        if (FAILED(DwmGetWindowAttribute(mirror_->Source(), DWMWA_EXTENDED_FRAME_BOUNDS, &area, sizeof area)))
+            GetWindowRect(mirror_->Source(), &area);
+        hm = MonitorFromRect(&area, MONITOR_DEFAULTTONEAREST);
+    } else {
+        HWND fg = GetForegroundWindow();
+        POINT p;
+        GetCursorPos(&p);
+        hm = fg ? MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST) : MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST);
+        MONITORINFO mi{};
+        mi.cbSize = sizeof mi;
+        GetMonitorInfoW(hm, &mi);
+        area = mi.rcWork;
+    }
+    Monitor* m = nullptr;
+    for (Monitor& x : monitors_)
+        if (x.handle == hm) m = &x;
+    Canvas* c = m ? EnsureCanvas(*m) : nullptr;
+    if (!c) return;
+    if (keysSurface_ != m->surface) {
+        if (Canvas* old = CanvasFor(keysSurface_)) old->ClearKeys();
+        keysDrawn_ = {};
+        keysSurface_ = m->surface;
+        ReleaseIdleCanvases();
+    }
+    // Tamaño a 720p: letra de 22 px, como un subtítulo.
+    float k = c->Height() / 720.f, size = std::round(22 * k), padX = std::round(16 * k), padY = std::round(8 * k);
+    float tw = size * text.size() * 0.6f;
+    Com<IDWriteTextLayout> lay;
+    if (SUCCEEDED(g_gfx.dw->CreateTextLayout(text.c_str(), (UINT32)text.size(), ui::Font(size, true), 4000, size * 3, lay.put()))) {
+        DWRITE_TEXT_METRICS tm;
+        if (SUCCEEDED(lay->GetMetrics(&tm))) tw = tm.widthIncludingTrailingWhitespace;
+    }
+    float w = std::ceil(tw + 2 * padX), h = std::ceil(size * 1.35f + 2 * padY);
+    RECT r = c->Rect();
+    float cx = (area.left + area.right) / 2.f - r.left, bottom = area.bottom - r.top - std::round(36 * k);
+    Box box = {std::round(cx - w / 2), std::round(bottom - h), std::round(cx - w / 2) + w, std::round(bottom)};
+    Box dirty = keysDrawn_.r > keysDrawn_.l ? core::Union(keysDrawn_, core::Inflate(box, 2)) : core::Inflate(box, 2);
+    bool reduce = ReduceAnimations();
+    c->DrawKeys(
+        dirty,
+        [&](ID2D1DeviceContext* dc) {
+            D2D1_ROUNDED_RECT rr = D2D1::RoundedRect(D2D1::RectF(box.l + 0.5f, box.t + 0.5f, box.r - 0.5f, box.b - 0.5f),
+                                                     10 * k, 10 * k);
+            dc->FillRoundedRectangle(rr, ui::Brush(dc, 0xEB16171A));
+            dc->DrawRoundedRectangle(rr, ui::Brush(dc, 0xFF6C7BF0), std::max(1.5f, 2 * k));
+            ui::Text(dc, text.c_str(), D2D1::RectF(box.l, box.t, box.r, box.b), size, 0xFFFFFFFF, true, true);
+        },
+        reduce ? 1.5 : 1.2, reduce ? 0 : 0.3);
+    keysDrawn_ = core::Inflate(box, 2);
+    g_gfx.Commit();
 }
 
 void App::ClickRing(bool right) {

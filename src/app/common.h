@@ -56,7 +56,8 @@ double NowSeconds();  // reloj monótono
 void StartTimer(HWND h, UINT_PTR id, UINT ms);
 void StopTimer(HWND h, UINT_PTR id);
 int ActiveTimers();
-HCURSOR TestCursor();  // cursor transparente para las pruebas de píxeles
+HCURSOR TestCursor();
+bool ReduceAnimations();  // opción de Windows «Mostrar animaciones» apagada  // cursor transparente para las pruebas de píxeles
 void ForgetTimers(HWND h);  // la ventana se destruye: sus temporizadores se van con ella
 
 // Contadores de trabajo gráfico, para medir el reposo.

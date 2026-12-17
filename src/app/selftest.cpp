@@ -1783,6 +1783,97 @@ int RunSelfTest(const std::wstring& reportPath) {
         Pump(200);
     }
 
+    // 28. Mostrar atajos: la combinación sale abajo y se apaga sola; letras, Mayús y AltGr no enseñan nada.
+    {
+        HWND gray = MakeBackground(mr);
+        Pump(100);
+        g_app.SetShowKeys(true);
+        Check(g_app.ShowKeys() && g_app.RawKeyboardActive(), "Mostrar atajos: escucha el teclado solo mientras está puesto");
+        g_app.ToggleDraw();  // las teclas de prueba van al lienzo, nunca a otro programa
+        Pump(150);
+        cv = canvas();
+        bool safe = cv && GetForegroundWindow() == cv->Hwnd();
+        Check(safe, "Las teclas de prueba van al lienzo");
+        auto keys = [&](std::initializer_list<WORD> vks) {  // pulsa en orden y suelta al revés
+            std::vector<INPUT> in;
+            for (WORD vk : vks) {
+                INPUT i{};
+                i.type = INPUT_KEYBOARD;
+                i.ki.wVk = vk;
+                if (vk == VK_RMENU) i.ki.dwFlags = KEYEVENTF_EXTENDEDKEY;
+                in.push_back(i);
+            }
+            for (auto it = vks.end(); it != vks.begin();) {
+                WORD vk = *--it;
+                INPUT i{};
+                i.type = INPUT_KEYBOARD;
+                i.ki.wVk = vk;
+                i.ki.dwFlags = KEYEVENTF_KEYUP | (vk == VK_RMENU ? KEYEVENTF_EXTENDEDKEY : 0);
+                in.push_back(i);
+            }
+            SendInput((UINT)in.size(), in.data(), sizeof(INPUT));
+        };
+        // Zona de la burbuja: abajo en el centro del área de trabajo.
+        MONITORINFO mi{};
+        mi.cbSize = sizeof mi;
+        GetMonitorInfoW(hmon, &mi);
+        const float k = mh / 720.f;
+        RECT bubble = {(LONG)(mw / 2 - 260 * k), (LONG)(mi.rcWork.bottom - mr.top - 110 * k), (LONG)(mw / 2 + 260 * k),
+                       (LONG)(mi.rcWork.bottom - mr.top - 20 * k)};
+        auto bubbleDark = [&] {  // % de píxeles del fondo oscuro de la burbuja
+            long n = 0, t = 0;
+            for (int y = bubble.top; y < bubble.bottom; y += 2)
+                for (int x = bubble.left; x < bubble.right; x += 2, ++t) {
+                    uint32_t p = cap.Px(x, y);
+                    n += R(p) < 50 && G(p) < 50 && B(p) < 50;
+                }
+            return 100.0 * n / std::max(1L, t);
+        };
+        grab();
+        double before = bubbleDark();
+        if (safe) keys({VK_CONTROL, VK_SHIFT, 'K'});
+        Pump(150);
+        grab();
+        double shown = bubbleDark();
+        if (!reportPath.empty()) {  // imagen de la burbuja para revisarla a ojo
+            int w = bubble.right - bubble.left, h = bubble.bottom - bubble.top;
+            std::vector<uint32_t> shot((size_t)w * h);
+            for (int y = 0; y < h; ++y)
+                for (int x = 0; x < w; ++x) shot[(size_t)y * w + x] = cap.Px(bubble.left + x, bubble.top + y) | 0xFF000000;
+            std::vector<uint8_t> png;
+            std::wstring dir = reportPath.substr(0, reportPath.find_last_of(L"\\/") + 1);
+            if (EncodePng(shot.data(), w, h, &png)) WriteFileUtf8(dir + L"atajo.png", std::string(png.begin(), png.end()));
+        }
+        Check(safe && shown > before + 5 && g_app.KeysSurface() == surface, "Ctrl+Mayús+K: sale la burbuja abajo",
+              "%.1f %% -> %.1f %%", before, shown);
+        Pump(1800);
+        Counters kc = g_counters;
+        Pump(300);
+        grab();
+        Check(bubbleDark() <= before + 0.5 && ActiveTimers() == 0 && g_counters.commits == kc.commits,
+              "La burbuja se apaga sola, sin temporizadores", "%.1f %%, %d temporizadores", bubbleDark(), ActiveTimers());
+        // Nada de texto normal: una letra, Mayús + letra y AltGr (Ctrl + Alt derecho) no enseñan nada.
+        auto nothing = [&](std::initializer_list<WORD> vks, const char* what) {
+            Counters c0 = g_counters;
+            if (safe) keys(vks);
+            Pump(150);
+            grab();
+            Check(safe && g_counters.commits == c0.commits && bubbleDark() <= before + 0.5, what, "%.1f %%", bubbleDark());
+        };
+        nothing({'J'}, "Una letra sola no se enseña");
+        nothing({VK_SHIFT, 'J'}, "Mayús + letra no se enseña");
+        nothing({VK_CONTROL, VK_RMENU, 'J'}, "AltGr + letra no se enseña");
+        nothing({VK_CONTROL}, "Solo Ctrl no se enseña");
+        g_app.ToggleDraw();
+        Pump(100);
+        g_app.SetShowKeys(false);
+        Pump(150);
+        Check(!g_app.RawKeyboardActive() && g_app.CanvasCount() == 0, "Al apagarlo no queda teclado ni lienzo", "%d",
+              g_app.CanvasCount());
+        DestroyWindow(gray);
+        Pump(200);
+    }
+
     // 10. Reposo: nada se pinta, ningún temporizador, CPU casi nula.
     DestroyWindow(back);
     cap.Release();  // la captura es de la prueba, no de la app
@@ -1796,6 +1887,7 @@ int RunSelfTest(const std::wstring& reportPath) {
           g_counters.draws + g_counters.panelDraws - c0.draws - c0.panelDraws);
     Check(ActiveTimers() == 0, "En reposo no hay temporizadores", "%d activos", ActiveTimers());
     Check(!g_app.RawInputActive(), "En reposo no se escucha el ratón");
+    Check(!g_app.RawKeyboardActive(), "En reposo no se escucha el teclado");
     Check(cpu < 30, "CPU en reposo", "%.0f ms en 3 s", cpu);
 
     Line("%d correctas, %d fallos", g_pass, g_fail);

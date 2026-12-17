@@ -130,10 +130,13 @@ static constexpr Entry kText[] = {
     {S::MenuShow, L"Enseñar", L"Show"},
     {S::MenuClicks, L"Clics", L"Clicks"},
     {S::MenuHalo, L"Cursor", L"Cursor"},
+    {S::MenuKeys, L"Atajos", L"Shortcuts"},
     {S::HintClicks, L"Un aro en cada clic en modo ratón: ámbar el izquierdo, azul el derecho",
      L"A ring on every click in mouse mode: amber for left, blue for right"},
     {S::HintHalo, L"Un halo amarillo alrededor del cursor en modo ratón, para que se vea dónde está",
      L"A yellow halo around the cursor in mouse mode, so viewers can see where it is"},
+    {S::HintKeys, L"Enseña abajo las combinaciones con Ctrl, Alt o Win. Nunca el texto que escribes, y no guarda nada",
+     L"Shows Ctrl, Alt or Win combinations at the bottom. Never the text you type, and nothing is stored"},
 };
 
 // Cada texto en la posición de su identificador: un error de orden no compila.

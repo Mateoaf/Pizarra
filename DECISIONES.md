@@ -208,3 +208,33 @@ El 2026-12-17 el usuario dio la fase 0 por buena sin repetir la lista de comprob
   - el halo sigue al cursor, se va en modo dibujo y vuelve al salir;
   - al apagarlo todo no quedan lienzo ni entrada en bruto.
 - **Arreglo en las pruebas:** con Discord abierto, Windows pintaba el cursor por software y salía en las capturas, justo en los píxeles medidos bajo el cursor (foco, láser, pizarra). En la prueba, el lienzo y las ventanas de prueba usan ahora un cursor transparente.
+
+## Fase 4, paso 3: mostrar atajos (2026-12-17)
+
+- **«Más» → «Enseñar: Atajos».** Ajuste `mostrar_atajos`, apagado por defecto.
+- **Qué se enseña:** solo combinaciones con `Ctrl`, `Alt` o `Win`, en una burbuja abajo en el centro («Ctrl + Mayús + S»).
+  - Se ve 1,2 s y se apaga en 0,3 s. Lo hace DWM, sin temporizadores. Con «reducir animaciones», 1,5 s y sin fundido.
+  - La burbuja va en una capa del lienzo, así que la ven los demás.
+  - Si hay ventana espejo, sale dentro de la ventana reflejada, porque es lo que se comparte. Si no, en el monitor de la ventana activa.
+- **Qué no se enseña nunca:**
+  - letras, números o teclas solas;
+  - `Mayús` + tecla;
+  - lo que se escribe con `AltGr` (Alt derecho, que en el teclado español es `Ctrl+Alt`: @, €, #...);
+  - los modificadores solos;
+  - las teclas sin nombre conocido.
+  - La decisión y el texto están en `core/keys.cpp`, con pruebas propias.
+- **Privacidad:**
+  - El teclado se registra (entrada en bruto, sin `RIDEV_NOLEGACY`) solo mientras la opción está puesta.
+  - Cada pulsación se decide al llegar y se olvida. Solo se recuerdan:
+    - qué modificadores están pulsados;
+    - la tecla de la última combinación enseñada, para no repetirla al mantenerla.
+  - Nada se guarda, se cuenta ni va al registro.
+- **Modificadores:** se siguen con la propia entrada en bruto, no con `GetAsyncKeyState`. Al procesar el mensaje, el estado del teclado puede ir ya por delante (escribiendo rápido, o con entrada inyectada) y la combinación se perdería.
+- **Pruebas:**
+  - **Núcleo:** 20 casos del filtro (combinaciones, nombres en español e inglés, AltGr, letras, Mayús y modificadores).
+  - **Integración:** con teclas de verdad (`SendInput`), enviadas solo cuando el lienzo es la ventana activa, para que nunca lleguen a otro programa.
+    - `Ctrl+Mayús+K` enseña la burbuja y se apaga sola sin temporizadores.
+    - `J`, `Mayús+J`, `AltGr+J` y `Ctrl` solo no enseñan nada.
+    - Al apagarlo no quedan teclado ni lienzo.
+  - **En reposo:** no se escucha el teclado.
+  - `build\atajo.png` guarda la burbuja para revisarla a ojo.

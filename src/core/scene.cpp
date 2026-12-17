@@ -272,11 +272,11 @@ bool Scene::Redo(std::vector<Change>* changes) {
     return true;
 }
 
-bool Scene::ClearAll(std::vector<Change>* changes, bool withCensors) {
+bool Scene::ClearAll(std::vector<Change>* changes, bool withCensors, int onlySurface) {
     Entry e;
     bool any = false;
     for (auto it = strokes_.begin(); it != strokes_.end();) {
-        if (it->tool == Tool::Censor && !withCensors) {
+        if ((it->tool == Tool::Censor && !withCensors) || (onlySurface >= 0 && it->surface != onlySurface)) {
             ++it;
             continue;
         }
@@ -286,9 +286,30 @@ bool Scene::ClearAll(std::vector<Change>* changes, bool withCensors) {
         any = true;
     }
     // La tinta temporal borrada no vuelve: se quita también de su historial.
-    ExpireTemporal(nullptr);
+    if (onlySurface < 0) ExpireTemporal(nullptr);
     if (!e.removed.empty()) Push(std::move(e));
     return any;
+}
+
+void Scene::LoadStrokes(std::vector<Stroke> list, bool keepCensors, std::vector<Change>* changes) {
+    Entry e;
+    for (auto it = strokes_.begin(); it != strokes_.end();) {
+        if (keepCensors && it->tool == Tool::Censor) {
+            ++it;
+            continue;
+        }
+        if (changes) changes->push_back({it->surface, LayerOf(*it), StrokeBounds(*it)});
+        if (!it->temporal) e.removed.push_back(*it);
+        it = strokes_.erase(it);
+    }
+    ExpireTemporal(nullptr);
+    for (Stroke& s : list) {
+        s.id = nextId_++;
+        s.temporal = false;
+        Insert(s, changes);
+        e.added.push_back(s);
+    }
+    if (!e.removed.empty() || !e.added.empty()) Push(std::move(e));
 }
 
 void Scene::ExpireTemporal(std::vector<Change>* changes) {
@@ -352,8 +373,16 @@ bool Scene::HasTemporal() const {
     return std::any_of(strokes_.begin(), strokes_.end(), [](const Stroke& s) { return s.temporal; });
 }
 
-int Scene::CountCensors() const {
-    return (int)std::count_if(strokes_.begin(), strokes_.end(), [](const Stroke& s) { return s.tool == Tool::Censor; });
+int Scene::CountCensors(int surface) const {
+    int n = 0;
+    for (const Stroke& s : strokes_) n += s.tool == Tool::Censor && (surface < 0 || s.surface == surface);
+    return n;
+}
+
+int Scene::MaxSurface() const {
+    int m = -1;
+    for (const Stroke& s : strokes_) m = std::max(m, s.surface);
+    return m;
 }
 
 }  // namespace core

@@ -75,9 +75,11 @@ public:
     void MergeLast(int n);
     bool Undo(std::vector<Change>* changes);
     bool Redo(std::vector<Change>* changes);
-    // Borra todo. La tinta temporal se va sin historial; el resto se puede deshacer.
-    // Las censuras solo se quitan si withCensors.
-    bool ClearAll(std::vector<Change>* changes, bool withCensors = true);
+    // Borra todo (o solo una superficie, si onlySurface >= 0: una página de la pizarra). La tinta temporal se va
+    // sin historial; el resto se puede deshacer. Las censuras solo se quitan si withCensors.
+    bool ClearAll(std::vector<Change>* changes, bool withCensors = true, int onlySurface = -1);
+    // Abrir una sesión: sustituye los trazos (salvo las censuras, si keepCensors) en una sola acción.
+    void LoadStrokes(std::vector<Stroke> strokes, bool keepCensors, std::vector<Change>* changes);
     // La tinta temporal se ha desvanecido: sale del documento y del historial.
     void ExpireTemporal(std::vector<Change>* changes);
 
@@ -91,7 +93,8 @@ public:
     bool CanRedo() const { return !redo_.empty(); }
     bool HasStrokes(int surface) const;
     bool HasTemporal() const;
-    int CountCensors() const;
+    int CountCensors(int surface = -1) const;
+    int MaxSurface() const;  // la mayor superficie con trazos (-1 si no hay ninguno)
 
 private:
     // Una acción: deshacerla quita `added` y devuelve `removed`; rehacerla, al revés.

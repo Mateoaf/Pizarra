@@ -5,10 +5,13 @@
 
 #include "core/geom.h"
 #include "core/ink.h"
+#include "core/json.h"
 #include "core/scene.h"
+#include "core/session.h"
 #include "core/settings.h"
 #include "core/shapes.h"
 #include "core/textedit.h"
+#include "core/view.h"
 
 using namespace core;
 
@@ -504,6 +507,230 @@ static void Editing() {
     CHECK(e.Text().empty() && e.Caret() == 0);
 }
 
+
+static void Pages() {
+    std::printf("páginas\n");
+    Scene sc;
+    std::vector<Change> ch;
+    sc.Add(Line(0, 0, 10, 10, 0), &ch);
+    sc.Add(Line(0, 0, 10, 10, 1), &ch);
+    sc.Add(Line(0, 0, 20, 20, 1), &ch);
+    Stroke cz = Line(0, 0, 50, 50, 1);
+    cz.tool = Tool::Censor;
+    sc.Add(cz, &ch);
+    sc.Add(Line(0, 0, 5, 5, 2, true), &ch);  // temporal en otra página
+    ch.clear();
+    // Borrar todo en la página 1: no toca las otras ni la tinta temporal ajena.
+    CHECK(sc.ClearAll(&ch, true, 1));
+    CHECK(sc.Strokes().size() == 2);
+    CHECK(sc.HasStrokes(0) && !sc.HasStrokes(1) && sc.HasTemporal());
+    for (const Change& c : ch) CHECK(c.surface == 1);
+    CHECK(sc.Undo(&ch) && sc.Strokes().size() == 5);
+    // Sin censuras: la censura de la página 1 se queda.
+    CHECK(sc.ClearAll(nullptr, false, 1));
+    CHECK(sc.CountCensors(1) == 1 && sc.CountCensors(0) == 0 && sc.CountCensors() == 1);
+    CHECK(!sc.ClearAll(nullptr, true, 7));  // página vacía: nada que hacer
+    CHECK(sc.MaxSurface() == 2);
+    // Abrir una sesión: sustituye, guarda las censuras y se deshace en un paso.
+    Scene s2;
+    s2.Add(Line(0, 0, 1, 1), nullptr);
+    Stroke c2 = Line(0, 0, 9, 9);
+    c2.tool = Tool::Censor;
+    s2.Add(c2, nullptr);
+    std::vector<Stroke> loaded = {Line(1, 1, 2, 2, 0), Line(3, 3, 4, 4, 1)};
+    loaded[0].temporal = true;
+    s2.LoadStrokes(loaded, true, &ch);
+    CHECK(s2.Strokes().size() == 3 && s2.CountCensors() == 1 && !s2.HasTemporal());
+    CHECK(s2.Undo(nullptr) && s2.Strokes().size() == 2);
+    CHECK(s2.Redo(nullptr) && s2.Strokes().size() == 3);
+    Scene empty;
+    CHECK(empty.MaxSurface() == -1);
+}
+
+static void Zoom() {
+    std::printf("zoom\n");
+    ZoomView v = FollowCursor({960, 600}, 2, 1920, 1200);
+    NEAR(v.zoom, 2);
+    NEAR(v.offset.x, 480); NEAR(v.offset.y, 300);
+    Pt s = v.ToScreen({960, 600});  // el punto bajo el cursor se queda bajo el cursor
+    NEAR(s.x, 960); NEAR(s.y, 600);
+    Pt i = v.ToImage({0, 0});
+    NEAR(i.x, 480); NEAR(i.y, 300);
+    // En las esquinas se ve la esquina de la imagen.
+    ZoomView c = FollowCursor({0, 0}, 4, 1920, 1200);
+    NEAR(c.offset.x, 0); NEAR(c.offset.y, 0);
+    ZoomView e = FollowCursor({1920, 1200}, 4, 1920, 1200);
+    Pt br = e.ToScreen({1920, 1200});
+    NEAR(br.x, 1920); NEAR(br.y, 1200);
+    ZoomView out = FollowCursor({-500, 99999}, 2, 1920, 1200);  // cursor fuera: se recorta
+    NEAR(out.offset.x, 0); NEAR(out.offset.y, 600);
+    // Ida y vuelta.
+    Pt q = v.ToImage(v.ToScreen({123.5f, 77}));
+    NEAR(q.x, 123.5f); NEAR(q.y, 77);
+    Box b = v.BoxToScreen(Box{500, 400, 600, 450});
+    NEAR(b.l, 40); NEAR(b.t, 200); NEAR(b.r, 240); NEAR(b.b, 300);
+    Box bi = v.BoxToImage(b);
+    NEAR(bi.l, 500); NEAR(bi.b, 450);
+    // Rueda.
+    NEAR(StepZoom(2, 1), 2.5f);
+    NEAR(StepZoom(2, -1), 1.6f);
+    NEAR(StepZoom(1.25f, -1), 1);  // 1,0 justo
+    NEAR(StepZoom(1.3f, -1), 1);   // 1,04: se redondea a 1
+    NEAR(StepZoom(4, 3), 4);
+    NEAR(StepZoom(1, -5), 1);
+    NEAR(FollowCursor({0, 0}, 9, 10, 10).zoom, 4);
+    // Centro de la animación de salida: escalar por 1/z alrededor de C devuelve la vista sin ampliar.
+    Pt ctr;
+    CHECK(ScaleCenterToIdentity(v, &ctr));
+    Pt img = {300, 200};
+    Pt zoomed = v.ToScreen(img);
+    Pt back = ctr + (zoomed - ctr) * (1 / v.zoom);
+    NEAR(back.x, img.x); NEAR(back.y, img.y);
+    CHECK(!ScaleCenterToIdentity(FollowCursor({5, 5}, 1, 10, 10), &ctr));
+    // Reloj.
+    CHECK(FormatClock(0) == L"0:00");
+    CHECK(FormatClock(65) == L"1:05");
+    CHECK(FormatClock(600) == L"10:00");
+    CHECK(FormatClock(3725) == L"1:02:05");
+    CHECK(FormatClock(-3) == L"0:00");
+    CHECK(SecondsLeft(10, 0) == 10);
+    CHECK(SecondsLeft(10, 0.2) == 10);
+    CHECK(SecondsLeft(10, 9.01) == 1);
+    CHECK(SecondsLeft(10, 10) == 0 && SecondsLeft(10, 11) == 0);
+}
+
+static void JsonText() {
+    std::printf("json\n");
+    Json root = Json::Object();
+    root.Set("texto", Json::String("comillas \" barra \\ salto\nñandú € 𝄞 \x01"));
+    root.Set("n", Json::Number(-12.5));
+    root.Set("entero", Json::Number(42));
+    root.Set("si", Json::Bool(true));
+    Json arr = Json::Array();
+    arr.Add(Json::Number(1));
+    arr.Add(Json::Number(2.25));
+    root.Set("lista", arr);
+    root.Set("nulo", Json());
+    std::string text = WriteJson(root);
+    CHECK(text.find("42") != std::string::npos && text.find("42.") == std::string::npos);
+    Json back;
+    std::string err;
+    CHECK(ParseJson(text, &back, &err));
+    CHECK(back.StringOr("texto", "") == root.StringOr("texto", "x"));
+    NEAR(back.NumberOr("n", 0), -12.5);
+    CHECK(back.BoolOr("si", false));
+    CHECK(back.Get("lista") && back.Get("lista")->arr.size() == 2);
+    CHECK(back.Get("nulo") && back.Get("nulo")->type == Json::Type::Null);
+    NEAR(back.NumberOr("falta", 7), 7);
+    CHECK(back.StringOr("n", "def") == "def");  // de otro tipo: el valor por defecto
+    // Escapes \u, incluido un par sustituto.
+    CHECK(ParseJson("\"\\u00f1\\ud834\\udd1e\\n\"", &back, &err) && back.str == "\xC3\xB1\xF0\x9D\x84\x9E\n");
+    CHECK(ParseJson("\xEF\xBB\xBF{\"a\":1}", &back, &err));  // BOM
+    // Mal formados: se rechazan con un mensaje.
+    const char* bad[] = {"", "{", "{\"a\":}", "[1,]", "{\"a\" 1}", "\"sin cerrar", "tru", "01x", "[1] 2",
+                         "{\"a\":1,}", "\"\\q\"", "\"\\u12\"", "1e999", "\"a\nb\""};
+    for (const char* b : bad) {
+        err.clear();
+        bool ok = ParseJson(b, &back, &err);
+        CHECK(!ok && !err.empty());
+        if (ok) std::printf("    aceptó: %s\n", b);
+    }
+    std::string deep(200, '[');
+    CHECK(!ParseJson(deep, &back, &err));  // demasiado anidado, sin desbordar la pila
+    // UTF-8 <-> UTF-16.
+    std::wstring w = L"Árbol ñ € \U0001D11E";
+    CHECK(FromUtf8(ToUtf8(w)) == w);
+    CHECK(FromUtf8("a\xFF" "b") == L"a\xFFFD" L"b");
+    CHECK(FromUtf8("\xC3") == L"\xFFFD");          // secuencia cortada
+    CHECK(FromUtf8("\xC0\x80") == L"\xFFFD\xFFFD");  // forma demasiado larga
+    CHECK(ToUtf8(std::wstring(1, (wchar_t)0xD800)) == "\xEF\xBF\xBD");  // mitad suelta
+}
+
+static void Sessions() {
+    std::printf("sesiones\n");
+    Session s;
+    s.monitors = {{0, "\\\\.\\DISPLAY1", 1920, 1200}, {1, "\\\\.\\DISPLAY2", 1280, 720}};
+    Stroke pen = Line(10, 20, 30.25f, 40, 0);
+    pen.color = 0xFF30D158;
+    pen.width = 7.5f;
+    pen.rounded = true;
+    Stroke txt;
+    txt.tool = Tool::Text;
+    txt.surface = 1;
+    txt.text = L"Hola \"mundo\"\nñ €";
+    txt.fontSize = 32;
+    txt.mono = true;
+    txt.background = true;
+    txt.pts = {{100, 100}};
+    Stroke num = Line(5, 5, 50, 50, 0);
+    num.tool = Tool::Number;
+    num.number = 3;
+    Stroke cz = Line(0, 0, 300, 200, 0);
+    cz.tool = Tool::Censor;
+    Stroke tmp = Line(1, 1, 2, 2, 0, true);  // temporal: no se guarda
+    s.screen = {pen, txt, num, cz, tmp};
+    s.board = {Line(1, 2, 3, 4, 0), Line(5, 6, 7, 8, 2)};
+    s.pages = 2;  // se corrige a 3 por el trazo de la página 2
+    s.boardW = 1920;
+    s.boardH = 1200;
+    std::string text = SessionToJson(s);
+    CHECK(text.find("Hola") != std::string::npos);
+    Session r;
+    std::string err;
+    int skipped = -1;
+    CHECK(SessionFromJson(text, &r, &err, &skipped));
+    CHECK(skipped == 0);
+    CHECK(r.monitors.size() == 2 && r.monitors[1].name == "\\\\.\\DISPLAY2" && r.monitors[1].w == 1280);
+    CHECK(r.screen.size() == 4 && r.board.size() == 2 && r.pages == 3);
+    CHECK(r.boardW == 1920 && r.boardH == 1200);
+    if (r.screen.size() == 4) {
+        const Stroke& a = r.screen[0];
+        CHECK(a.tool == Tool::Pen && a.color == 0xFF30D158 && a.rounded && a.surface == 0);
+        NEAR(a.width, 7.5f);
+        NEAR(a.pts[1].x, 30.3f);  // se guarda con una décima
+        const Stroke& t = r.screen[1];
+        CHECK(t.tool == Tool::Text && t.text == txt.text && t.mono && t.background && t.surface == 1);
+        NEAR(t.fontSize, 32);
+        CHECK(t.pts.size() == 1);
+        CHECK(r.screen[2].number == 3 && r.screen[3].tool == Tool::Censor);
+    }
+    // Tolerante con trazos sueltos dañados, estricto con el resto.
+    std::string damaged = text;
+    damaged.replace(damaged.find("\"lapiz\""), 7, "\"pincel\"");
+    CHECK(SessionFromJson(damaged, &r, &err, &skipped) && skipped == 1 && r.screen.size() == 3);
+    CHECK(!SessionFromJson("{\"formato\":\"otra-cosa\",\"version\":1}", &r, &err) && !err.empty());
+    CHECK(!SessionFromJson("{\"formato\":\"pizarra-sesion\",\"version\":9}", &r, &err));
+    CHECK(!SessionFromJson(text.substr(0, text.size() / 2), &r, &err));  // cortado a medias
+    CHECK(!SessionFromJson("[]", &r, &err));
+    const char* strokesBad =
+        "{\"formato\":\"pizarra-sesion\",\"version\":1,\"monitores\":[{\"id\":0,\"nombre\":\"x\",\"ancho\":100,\"alto\":100}],"
+        "\"pantalla\":[{\"monitor\":0,\"herramienta\":\"lapiz\",\"puntos\":[1,2,3]},"       // impares
+        "{\"monitor\":0,\"herramienta\":\"lapiz\",\"puntos\":[1,2,\"a\",4]},"                 // no numérico
+        "{\"monitor\":5,\"herramienta\":\"lapiz\",\"puntos\":[1,2,3,4]},"                     // monitor desconocido
+        "{\"monitor\":0,\"herramienta\":\"borrador\",\"puntos\":[1,2,3,4]},"                  // no deja trazo
+        "{\"monitor\":0,\"herramienta\":\"texto\",\"texto\":\"\",\"puntos\":[1,2]},"         // texto vacío
+        "{\"monitor\":0,\"herramienta\":\"lapiz\",\"color\":\"rojo\",\"puntos\":[1,2,3,4]},"  // color raro
+        "{\"monitor\":0,\"herramienta\":\"lapiz\",\"puntos\":[1,2,1e9,4]},"                   // fuera de rango
+        "{\"monitor\":0,\"herramienta\":\"lapiz\",\"color\":\"#FF0000\",\"puntos\":[1,2,3,4]}]}";
+    CHECK(SessionFromJson(strokesBad, &r, &err, &skipped));
+    CHECK(skipped == 7 && r.screen.size() == 1 && r.screen[0].color == 0xFFFF0000 && r.pages == 1);
+    // Monitores.
+    std::vector<SessionMonitor> now = {{0, "\\\\.\\DISPLAY2", 1920, 1080}, {1, "\\\\.\\DISPLAY5", 2560, 1440}};
+    CHECK(MatchMonitor({0, "\\\\.\\DISPLAY2", 1, 1}, 0, now) == 0);
+    CHECK(MatchMonitor({0, "\\\\.\\DISPLAY9", 1, 1}, 1, now) == 1);  // por posición
+    CHECK(MatchMonitor({0, "\\\\.\\DISPLAY9", 1, 1}, 4, now) == 0);  // el primero
+    CHECK(MatchMonitor({0, "", 1, 1}, 0, {}) == -1);
+    Stroke f = Line(0, 0, 1920, 1200);
+    f.width = 10;
+    FitStroke(f, 1920, 1200, 1280, 720);  // escala 0,6 y centrado en horizontal
+    NEAR(f.pts[1].y, 720);
+    NEAR(f.pts[0].x, (1280 - 1152) / 2.f);
+    NEAR(f.width, 6);
+    Stroke g = Line(3, 4, 5, 6);
+    FitStroke(g, 100, 100, 100, 100);
+    NEAR(g.pts[0].x, 3);
+}
+
 int main() {
     Geometry();
     Widths();
@@ -519,6 +746,10 @@ int main() {
     Snap();
     SmartShapes();
     Editing();
+    Pages();
+    Zoom();
+    JsonText();
+    Sessions();
     std::printf("%d comprobaciones, %d fallos\n", g_checks, g_fails);
     return g_fails ? 1 : 0;
 }

@@ -238,3 +238,28 @@ El 2026-12-17 el usuario dio la fase 0 por buena sin repetir la lista de comprob
     - Al apagarlo no quedan teclado ni lienzo.
   - **En reposo:** no se escucha el teclado.
   - `build\atajo.png` guarda la burbuja para revisarla a ojo.
+
+## Fase 4, paso 4: presión del lápiz (2026-12-17)
+
+- **Qué hace:** con un lápiz digital, el lápiz (la herramienta) cambia de grosor según lo que se aprieta.
+  - Grosor: 0,4 sin apretar, 1 a media presión y 1,6 apretando del todo.
+  - Con ratón o dedo no hay presión y todo sigue igual.
+  - Solo afecta al lápiz. El subrayador, las flechas y las formas son de grosor fijo.
+- **Entrada:** el lienzo lee la presión de cada punto con `GetPointerPenInfo` (y su historial, en el mismo orden que los puntos) solo si el puntero es un lápiz.
+  - Los puntos que se aceptan guardan su presión, una por punto.
+  - Una recta con Mayús y las formas inteligentes no llevan presión.
+  - El trazo original que se recupera con Ctrl+Z sí la conserva.
+- **Dibujo:** el núcleo (`core/pressure.cpp`) calcula el contorno cerrado del trazo:
+  - sigue la misma curva suave que el trazo normal;
+  - la presión se suaviza con los vecinos, porque el lápiz tiembla;
+  - los extremos son redondos.
+  - Se rellena como la punta de una flecha, así que el borde de contraste funciona sin cambios.
+  - `StrokeBounds` cuenta con el grosor máximo.
+- **Sesiones:** campo opcional `presion`, una por punto de 0 a 1, solo en trazos de lápiz con presión. Si no cuadra con los puntos, se descarta y el trazo queda de grosor fijo. Las sesiones sin lápiz no cambian.
+- **Pruebas:**
+  - **Núcleo:** factor de grosor, contorno estrecho al principio y ancho al final, un punto, presión que no cuadra, subrayador sin presión, y sesiones (se guarda, se lee, se descarta si no cuadra).
+  - **Integración:** un trazo apretando cada vez más da 8 px al principio y 14 al final; el mismo sin presión, 12 y 12.
+- **No probado con un lápiz de verdad.** `InjectSyntheticPointerInput` con un lápiz sintético no entrega ningún mensaje a las ventanas en esta máquina (con o sin ventana destino, marcos, tiempos o `EnableMouseInPointer`). El toque sintético sí llega.
+  - Por eso la prueba de integración mete la presión por la misma puerta que usa el lienzo (`PointerDown` y `PointerMove` con presión).
+  - Leer la presión de los mensajes `WM_POINTER` de un lápiz real queda para probar a mano.
+- **Pruebas más robustas:** las secciones nuevas ya no entran en modo dibujo con `ToggleDraw` (el monitor del cursor), sino en el monitor de la prueba. Con el cursor en otro monitor, elegir la ventana del espejo fallaba y arrastraba al resto.

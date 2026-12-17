@@ -1,4 +1,5 @@
 #include "core/scene.h"
+#include "core/pressure.h"
 
 #include <algorithm>
 #include <cmath>
@@ -30,7 +31,7 @@ static Box TwoPointBox(const Stroke& s) {
 }
 
 Box StrokeBounds(const Stroke& s) {
-    float m = s.width / 2 + s.border + 2;
+    float m = MaxHalfWidth(s) + s.border + 2;
     switch (s.tool) {
     case Tool::Arrow:
         return Inflate(Bounds(s.pts), std::max(m, ArrowHeadLength(s.width) * 0.6f + s.border + 2));

@@ -143,8 +143,9 @@ public:
     void ExcludeFailed();
 
     // Entrada desde un lienzo (coordenadas físicas relativas a su monitor).
-    void PointerDown(Canvas* c, core::Pt p);
-    void PointerMove(Canvas* c, const std::vector<core::Pt>& pts);
+    // pressure: lápiz digital, 0..1 (una por punto); sin presión, -1 o nullptr.
+    void PointerDown(Canvas* c, core::Pt p, float pressure = -1);
+    void PointerMove(Canvas* c, const std::vector<core::Pt>& pts, const std::vector<float>* pressure = nullptr);
     void PointerUp(Canvas* c);
     void PointerHover(Canvas* c, core::Pt p);
     void PointerLeave(Canvas* c);
@@ -230,7 +231,7 @@ private:
     void OnInkTimer();
     void PauseInk();   // empieza algo temporal: el reloj de la tinta se para
     void ResumeInk();  // terminado: vuelve a contar
-    void StartStroke(Canvas* c, core::Pt p);
+    void StartStroke(Canvas* c, core::Pt p, float pressure = -1);
     void FinishStroke(Canvas* c);
     void RenderLive();
     void RenderOverlay();          // selección, recuadro o texto en edición
@@ -357,6 +358,7 @@ private:
     // Forma inteligente.
     bool smartDone_ = false;
     std::vector<core::Pt> smartOrig_;
+    std::vector<float> smartOrigPressure_;
     core::Pt smartAnchor_;
     // Selección.
     std::vector<uint32_t> selected_;

@@ -7,6 +7,7 @@
 #include <cstdlib>
 
 #include "core/json.h"
+#include "core/pressure.h"
 
 namespace core {
 
@@ -54,6 +55,11 @@ Json StrokeJson(const Stroke& s, const char* where, int surface) {
         pts.Add(Json::Number(std::round(p.y * 10) / 10));
     }
     j.Set("puntos", std::move(pts));
+    if (HasPressure(s)) {  // opcional: solo los trazos de lápiz digital
+        Json pr = Json::Array();
+        for (float p : s.pressure) pr.Add(Json::Number(std::round(p * 1000) / 1000));
+        j.Set("presion", std::move(pr));
+    }
     return j;
 }
 
@@ -91,6 +97,17 @@ bool StrokeFrom(const Json& j, const char* where, Stroke* s) {
             std::fabs(y.num) > kMaxCoord)
             return false;
         s->pts.push_back({(float)x.num, (float)y.num});
+    }
+    // Presión (opcional): una por punto, de 0 a 1. Si no cuadra, el trazo queda de grosor fijo.
+    if (const Json* pr = j.Get("presion"); pr && pr->type == Json::Type::Array && s->tool == Tool::Pen &&
+                                           pr->arr.size() == s->pts.size()) {
+        for (const Json& p : pr->arr) {
+            if (p.type != Json::Type::Number) {
+                s->pressure.clear();
+                break;
+            }
+            s->pressure.push_back((float)std::clamp(p.num, 0.0, 1.0));
+        }
     }
     // Las formas de dos puntos necesitan sus dos puntos.
     bool twoPoint = s->tool == Tool::Rect || s->tool == Tool::Ellipse || s->tool == Tool::Line || s->tool == Tool::Censor;

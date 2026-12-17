@@ -30,6 +30,7 @@ struct Stroke {
     bool rounded = false;
     bool temporal = false;
     std::vector<Pt> pts;
+    std::vector<float> pressure;  // lápiz: presión de cada punto (0..1), una por punto; vacío si no hay
     // Números: valor. pts[0] es el centro; si hay más puntos, una flecha sale hacia pts.back().
     int number = 0;
     // Texto: pts[0] es la esquina superior izquierda; el tamaño medido lo pone la app.

@@ -18,6 +18,7 @@
 #include "app/capture.h"
 #include "app/gfx.h"
 #include "app/mirror.h"
+#include "core/pressure.h"
 #include "app/notes.h"
 #include "app/radial.h"
 #include "app/render.h"
@@ -1559,7 +1560,11 @@ int RunSelfTest(const std::wstring& reportPath) {
         g_app.AddStrokeForTest(surface, MakeStroke(core::Tool::Censor, {{sx + 340.f, sy + 40.f}, {sx + 560.f, sy + 180.f}}, 0, 0,
                                                    0xFF000000));
         double memM0 = privateMb();
-        // Elegirla con un clic: el clic no llega a la ventana y se vuelve al modo ratón.
+        // Elegirla con un clic: el clic no llega a la ventana y se vuelve al modo ratón. Se entra a elegir en el
+        // monitor del cursor, como con el botón de «Más».
+        g_app.LeaveDraw();
+        MoveMouse({mr.left + (LONG)cx, mr.top + (LONG)cy + 300});
+        Pump(100);
         g_app.ToggleMirror();
         bool picking = g_app.MirrorPicking() && g_app.Drawing();
         cv = canvas();
@@ -1571,7 +1576,8 @@ int RunSelfTest(const std::wstring& reportPath) {
         Pump(300);
         Mirror* mir = g_app.GetMirror();
         Check(picking && mir && mir->Source() == src && g_app.MirrorVisible() && !g_app.Drawing(),
-              "Espejo: se elige la ventana con un clic y se vuelve al ratón");
+              "Espejo: se elige la ventana con un clic y se vuelve al ratón", "eligiendo %d, espejo %d, dibujo %d, pizarra %d, lienzo %d",
+              picking, mir != nullptr, g_app.Drawing(), g_app.OnBoard(), cv != nullptr);
         if (mir) {
             SetWindowPos(mir->Hwnd(), HWND_TOPMOST, mr.left + 900, mr.top + 150, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
             mir->SetClientSize(600, 400);
@@ -1732,12 +1738,12 @@ int RunSelfTest(const std::wstring& reportPath) {
               "Los aros se apagan solos, sin temporizadores ni pintados", "%.1f %% y %.1f %%, %d temporizadores, %ld commits",
               notGray(ra), notGray(rb), ActiveTimers(), g_counters.commits - rc.commits);
         // En modo dibujo el clic dibuja: no hay aro.
-        g_app.ToggleDraw();
+        g_app.EnterDraw(hmon);
         Pump(100);
         Counters dc0 = g_counters;  // sin clic de verdad (dibujaría): se llama como lo haría la entrada en bruto
         g_app.ClickRingForTest(false);
         Check(g_app.Drawing() && g_counters.commits == dc0.commits, "En modo dibujo no hay aros");
-        g_app.ToggleDraw();
+        g_app.LeaveDraw();
         Pump(100);
         g_app.SetClickRings(false);
         Pump(100);
@@ -1765,11 +1771,11 @@ int RunSelfTest(const std::wstring& reportPath) {
         Pump(400);
         Check(g_counters.commits == hc.commits && g_counters.draws == hc.draws && ActiveTimers() == 0,
               "Con el ratón quieto, el halo no pinta ni deja temporizadores");
-        g_app.ToggleDraw();
+        g_app.EnterDraw(hmon);
         Pump(150);
         grab();
         bool noHaloDrawing = !haloAt(b);
-        g_app.ToggleDraw();
+        g_app.LeaveDraw();
         Pump(150);
         grab();
         Check(noHaloDrawing && haloAt(b), "En modo dibujo el halo se va y vuelve al salir");
@@ -1789,7 +1795,7 @@ int RunSelfTest(const std::wstring& reportPath) {
         Pump(100);
         g_app.SetShowKeys(true);
         Check(g_app.ShowKeys() && g_app.RawKeyboardActive(), "Mostrar atajos: escucha el teclado solo mientras está puesto");
-        g_app.ToggleDraw();  // las teclas de prueba van al lienzo, nunca a otro programa
+        g_app.EnterDraw(hmon);  // las teclas de prueba van al lienzo, nunca a otro programa
         Pump(150);
         cv = canvas();
         bool safe = cv && GetForegroundWindow() == cv->Hwnd();
@@ -1864,12 +1870,80 @@ int RunSelfTest(const std::wstring& reportPath) {
         nothing({VK_SHIFT, 'J'}, "Mayús + letra no se enseña");
         nothing({VK_CONTROL, VK_RMENU, 'J'}, "AltGr + letra no se enseña");
         nothing({VK_CONTROL}, "Solo Ctrl no se enseña");
-        g_app.ToggleDraw();
+        g_app.LeaveDraw();
         Pump(100);
         g_app.SetShowKeys(false);
         Pump(150);
         Check(!g_app.RawKeyboardActive() && g_app.CanvasCount() == 0, "Al apagarlo no queda teclado ni lienzo", "%d",
               g_app.CanvasCount());
+        DestroyWindow(gray);
+        Pump(200);
+    }
+
+    // 29. Presión del lápiz: apretando cada vez más, el trazo es cada vez más grueso. La presión entra por donde la
+    // deja el lienzo al leer el lápiz (en esta máquina, un lápiz sintético no llega a las ventanas).
+    {
+        HWND gray = MakeBackground(mr);
+        Pump(100);
+        g_app.SetTool(core::Tool::Pen, false);
+        g_app.SetColor(0, false);
+        g_app.EnterDraw(hmon);
+        Pump(150);
+        cv = canvas();
+        const float y = cy + 120, x0 = cx - 300, x1 = cx + 300;
+        size_t before = g_app.Scene().Strokes().size();
+        if (cv) {
+            g_app.PointerDown(cv, {x0, y}, 0.05f);
+            for (int i = 1; i <= 60; i += 3) {  // de tres en tres, como llega el historial de un lápiz rápido
+                std::vector<Pt> pts;
+                std::vector<float> pr;
+                for (int k = i; k < i + 3; ++k) {
+                    pts.push_back({x0 + (x1 - x0) * k / 60, y});
+                    pr.push_back(0.05f + 0.95f * k / 62);
+                }
+                g_app.PointerMove(cv, pts, &pr);
+                Pump(8);
+            }
+            g_app.PointerUp(cv);
+        }
+        Pump(150);
+        const auto& all = g_app.Scene().Strokes();
+        bool stored = all.size() == before + 1 && core::HasPressure(all.back());
+        Check(stored, "El trazo del lápiz guarda la presión de cada punto", "%zu presiones",
+              all.size() > before ? all.back().pressure.size() : 0);
+        grab();
+        auto thick = [&](float x) {  // píxeles no grises en la columna x, alrededor de la recta
+            int n = 0;
+            for (int yy = (int)y - 40; yy <= (int)y + 40; ++yy) n += !Near(cap.Px((int)x, yy), kGray, 12);
+            return n;
+        };
+        int thin = thick(x0 + 60), wide = thick(x1 - 60);
+        // El borde de contraste suma lo mismo en los dos extremos: se mira la diferencia, no la proporción.
+        Check(stored && wide >= thin + 4 && thin > 2, "Apretando más, el trazo es más grueso", "%d px al principio, %d al final", thin,
+              wide);
+        // Con el ratón (sin presión), el mismo trazo es de grosor fijo.
+        if (cv) {
+            g_app.PointerDown(cv, {x0, y + 60});
+            for (int i = 1; i <= 60; i += 3) {
+                g_app.PointerMove(cv, {{x0 + (x1 - x0) * i / 60, y + 60}});
+                Pump(8);
+            }
+            g_app.PointerUp(cv);
+        }
+        Pump(150);
+        grab();
+        auto thickAt = [&](float x, float yc) {
+            int n = 0;
+            for (int yy = (int)yc - 25; yy <= (int)yc + 25; ++yy) n += !Near(cap.Px((int)x, yy), kGray, 12);
+            return n;
+        };
+        int m0 = thickAt(x0 + 60, y + 60), m1 = thickAt(x1 - 60, y + 60);
+        Check(!core::HasPressure(g_app.Scene().Strokes().back()) && std::abs(m0 - m1) <= 1 && m0 > 2,
+              "Sin presión (ratón), el grosor es fijo", "%d y %d px", m0, m1);
+        g_app.LeaveDraw();
+        Pump(100);
+        g_app.ClearAll();
+        Pump(100);
         DestroyWindow(gray);
         Pump(200);
     }

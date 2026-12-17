@@ -8,6 +8,7 @@
 #include <cwchar>
 #include <unordered_map>
 
+#include "core/pressure.h"
 #include "app/gfx.h"
 
 using namespace core;
@@ -29,6 +30,7 @@ uint64_t ShapeKey(const Stroke& s) {
     };
     mix(s.pts.data(), s.pts.size() * sizeof(Pt));
     mix(&s.width, sizeof s.width);
+    mix(s.pressure.data(), s.pressure.size() * sizeof(float));
     mix(&s.fontSize, sizeof s.fontSize);
     mix(&s.number, sizeof s.number);
     uint8_t flags = (uint8_t)s.tool | (s.rounded ? 0x40 : 0) | (s.mono ? 0x80 : 0);
@@ -74,6 +76,18 @@ Com<ID2D1Geometry> Polygon(std::initializer_list<Pt> pts) {
     auto it = pts.begin();
     sink->BeginFigure(P(*it), D2D1_FIGURE_BEGIN_FILLED);
     for (++it; it != pts.end(); ++it) sink->AddLine(P(*it));
+    sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+    sink->Close();
+    return AsGeo(g);
+}
+
+Com<ID2D1Geometry> PolygonV(const std::vector<Pt>& pts) {
+    Com<ID2D1PathGeometry> g;
+    Com<ID2D1GeometrySink> sink;
+    if (pts.empty() || FAILED(g_gfx.d2f->CreatePathGeometry(g.put())) || FAILED(g->Open(sink.put()))) return {};
+    sink->SetFillMode(D2D1_FILL_MODE_WINDING);  // en las curvas cerradas el contorno se cruza: se rellena todo
+    sink->BeginFigure(P(pts[0]), D2D1_FIGURE_BEGIN_FILLED);
+    for (size_t i = 1; i < pts.size(); ++i) sink->AddLine(P(pts[i]));
     sink->EndFigure(D2D1_FIGURE_END_CLOSED);
     sink->Close();
     return AsGeo(g);
@@ -209,7 +223,13 @@ Geo Build(const Stroke& s) {
     switch (s.tool) {
     case Tool::Pen:
     case Tool::Highlighter:
-        g.body = Smooth(s.pts);
+        if (HasPressure(s)) {
+            // Grosor variable: contorno cerrado que se rellena (como la punta de una flecha, borde incluido).
+            std::vector<Pt> o = PressureOutline(s.pts, s.pressure, s.width);
+            if (o.size() >= 3) g.head = PolygonV(o);
+        } else {
+            g.body = Smooth(s.pts);
+        }
         break;
     case Tool::Line:
         g.body = Smooth({s.pts.front(), s.pts.back()});

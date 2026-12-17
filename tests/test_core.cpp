@@ -4,6 +4,7 @@
 #include <string>
 
 #include "core/keys.h"
+#include "core/pressure.h"
 #include "core/geom.h"
 #include "core/ink.h"
 #include "core/json.h"
@@ -757,6 +758,67 @@ static void Sessions() {
     NEAR(g.pts[0].x, 3);
 }
 
+void Pressure() {
+    NEAR(PressureFactor(0), 0.4f);
+    NEAR(PressureFactor(0.5f), 1.f);
+    NEAR(PressureFactor(1), 1.6f);
+    NEAR(PressureFactor(3), 1.6f);  // fuera de rango: se recorta
+    // Recta horizontal de 200 px apretando cada vez más: el contorno es estrecho al principio y ancho al final.
+    Stroke st = Line(0, 100, 200, 100);
+    st.pts.clear();
+    for (int x = 0; x <= 200; x += 10) {
+        st.pts.push_back({(float)x, 100});
+        st.pressure.push_back(x / 200.f);
+    }
+    st.width = 10;
+    CHECK(HasPressure(st));
+    NEAR(MaxHalfWidth(st), 8.f);
+    std::vector<Pt> o = PressureOutline(st.pts, st.pressure, st.width);
+    CHECK(o.size() > 40);
+    auto thickness = [&](float x) {  // alto del contorno cerca de x
+        float lo = 1e9f, hi = -1e9f;
+        for (Pt p : o)
+            if (std::fabs(p.x - x) < 6) lo = std::min(lo, p.y), hi = std::max(hi, p.y);
+        return hi - lo;
+    };
+    float thin = thickness(20), thick = thickness(180);
+    CHECK(thin > 3 && thin < 7);     // ~0,5 de presión media al principio: entre 0,4 y 1
+    CHECK(thick > 14 && thick < 17);  // casi 1,6 x 10 al final
+    Box b = Bounds(o), sb = StrokeBounds(st);
+    CHECK(b.l >= sb.l && b.r <= sb.r && b.t >= sb.t && b.b <= sb.b);  // se repinta todo lo que ocupa
+    // Un punto: un círculo del grosor de su presión.
+    std::vector<Pt> dot = PressureOutline({{50, 50}}, {1.f}, 10);
+    Box db = Bounds(dot);
+    CHECK(std::fabs((db.r - db.l) - 16) < 0.5f && std::fabs((db.b - db.t) - 16) < 0.5f);
+    // Presión que no cuadra con los puntos, o en otra herramienta: sin presión.
+    Stroke bad = st;
+    bad.pressure.pop_back();
+    CHECK(!HasPressure(bad) && PressureOutline(bad.pts, bad.pressure, 10).empty());
+    Stroke hl = st;
+    hl.tool = Tool::Highlighter;
+    CHECK(!HasPressure(hl));
+    // Sesiones: «presion» se guarda y se lee; si no cuadra, se descarta.
+    Session s;
+    s.monitors = {{0, "\\\\.\\DISPLAY1", 1920, 1080}};
+    s.screen = {st};
+    std::string text = SessionToJson(s);
+    CHECK(text.find("\"presion\"") != std::string::npos);
+    Session r;
+    std::string err;
+    CHECK(SessionFromJson(text, &r, &err) && r.screen.size() == 1 && HasPressure(r.screen[0]));
+    if (r.screen.size() == 1 && r.screen[0].pressure.size() == st.pressure.size()) NEAR(r.screen[0].pressure[10], 0.5f);
+    Session plain;
+    plain.monitors = s.monitors;
+    plain.screen = {Line(0, 0, 10, 10)};
+    CHECK(SessionToJson(plain).find("presion") == std::string::npos);  // sin lápiz, el formato no cambia
+    size_t at = text.find("\"presion\":[");
+    if (at != std::string::npos) {
+        std::string cut = text;
+        cut.replace(at, 12, "\"presion\":[0.5,");  // un valor de más: no cuadra con los puntos
+        CHECK(SessionFromJson(cut, &r, &err) && r.screen.size() == 1 && !HasPressure(r.screen[0]));
+    }
+}
+
 void Shortcuts() {
     auto key = [](int vk, bool ctrl, bool alt, bool shift, bool win, bool altGr = false, wchar_t ch = 0) {
         KeyPress k;
@@ -808,6 +870,7 @@ int main() {
     JsonText();
     Sessions();
     Shortcuts();
+    Pressure();
     std::printf("%d comprobaciones, %d fallos\n", g_checks, g_fails);
     return g_fails ? 1 : 0;
 }

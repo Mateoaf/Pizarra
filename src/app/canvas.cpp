@@ -679,6 +679,13 @@ void Canvas::HideHalo() {
 
 // ---------------------------------------------------------------- entrada
 
+// Presión del lápiz al apoyarlo (0..1); -1 si no es un lápiz o no da presión.
+static float PenPressure(UINT32 id, const POINTER_INFO& pi) {
+    POINTER_PEN_INFO pen{};
+    if (pi.pointerType != PT_PEN || !GetPointerPenInfo(id, &pen) || !(pen.penMask & PEN_MASK_PRESSURE)) return -1;
+    return pen.pressure / 1024.f;
+}
+
 LRESULT Canvas::OnPointer(UINT m, WPARAM w) {
     UINT32 id = GET_POINTERID_WPARAM(w);
     POINTER_INFO pi{};
@@ -693,7 +700,7 @@ LRESULT Canvas::OnPointer(UINT m, WPARAM w) {
         }
         if (pointer_ || !(pi.pointerFlags & POINTER_FLAG_FIRSTBUTTON)) return -1;
         pointer_ = id;  // los punteros ya quedan capturados por la ventana donde se pulsan
-        g_app.PointerDown(this, local);
+        g_app.PointerDown(this, local, PenPressure(id, pi));
         return 0;
     case WM_POINTERUPDATE: {
         if (rightDown_) {
@@ -714,7 +721,18 @@ LRESULT Canvas::OnPointer(UINT m, WPARAM w) {
         }
         std::vector<core::Pt> pts;
         for (auto it = hist.rbegin(); it != hist.rend(); ++it) pts.push_back(ToLocal(it->ptPixelLocation));
-        g_app.PointerMove(this, pts);
+        // Lápiz digital: la presión de cada punto del historial, en el mismo orden.
+        std::vector<float> pressure;
+        if (pi.pointerType == PT_PEN) {
+            std::vector<POINTER_PEN_INFO> pens(hist.size());
+            UINT32 np = (UINT32)pens.size();
+            bool ok = np > 1 ? GetPointerPenInfoHistory(id, &np, pens.data()) && np == hist.size()
+                             : GetPointerPenInfo(id, pens.data()) != FALSE;
+            if (ok)
+                for (auto it = pens.rbegin(); it != pens.rend(); ++it)
+                    pressure.push_back(it->penMask & PEN_MASK_PRESSURE ? it->pressure / 1024.f : 0.5f);
+        }
+        g_app.PointerMove(this, pts, pressure.size() == pts.size() ? &pressure : nullptr);
         return 0;
     }
     case WM_POINTERUP:

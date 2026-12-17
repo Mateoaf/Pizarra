@@ -18,6 +18,7 @@
 #include "app/render.h"
 #include "app/text.h"
 #include "core/keys.h"
+#include "core/pressure.h"
 
 using core::Box;
 using core::Pt;
@@ -365,7 +366,7 @@ void App::ResumeInk() {
 
 // ---------------------------------------------------------------- entrada
 
-void App::PointerDown(Canvas* c, Pt screenPt) {
+void App::PointerDown(Canvas* c, Pt screenPt, float pressure) {
     if (!Drawing() || c->Surface() != drawSurface_ || drag_ != Drag::None) return;
     if (mirrorPick_) {  // ventana espejo: este clic elige la ventana y no dibuja
         RECT r = c->Rect();
@@ -445,11 +446,11 @@ void App::PointerDown(Canvas* c, Pt screenPt) {
         dragCanvas_ = nullptr;
         return;  // el láser solo sigue al cursor
     default:
-        StartStroke(c, p);
+        StartStroke(c, p, pressure);
     }
 }
 
-void App::StartStroke(Canvas* c, Pt p) {
+void App::StartStroke(Canvas* c, Pt p, float pressure) {
     ClearSelection();
     int mw = c->Width(), mh = c->Height();
     float k = SceneScale(c);
@@ -463,6 +464,7 @@ void App::StartStroke(Canvas* c, Pt p) {
     live_.rounded = rounded_;
     live_.temporal = temporal_ && tool_ != core::Tool::Censor;
     live_.pts = {p};
+    if (tool_ == core::Tool::Pen && pressure >= 0) live_.pressure = {pressure};
     if (tool_ == core::Tool::Number) live_.number = Sc().NextNumber(live_.surface);
     drag_ = Drag::Stroke;
     liveDrawn_ = {};
@@ -474,7 +476,7 @@ void App::StartStroke(Canvas* c, Pt p) {
     RenderLive();
 }
 
-void App::PointerMove(Canvas* c, const std::vector<Pt>& screenPts) {
+void App::PointerMove(Canvas* c, const std::vector<Pt>& screenPts, const std::vector<float>* pressure) {
     if (screenPts.empty()) return;
     if (drag_ == Drag::None || c != dragCanvas_) {
         PointerHover(c, screenPts.back());
@@ -514,9 +516,16 @@ void App::PointerMove(Canvas* c, const std::vector<Pt>& screenPts) {
             if (shift) {
                 StopTimer(hwnd_, kTimerSmart);  // con Mayús ya es una recta: sin forma inteligente
                 live_.pts = {first, core::SnapAngle(first, p)};
+                live_.pressure.clear();
             } else {
-                for (Pt q : pts)
-                    if (core::AcceptPoint(live_.pts, q, 1.f)) live_.pts.push_back(q);
+                bool withPressure = !live_.pressure.empty() && live_.pressure.size() == live_.pts.size();
+                for (size_t i = 0; i < pts.size(); ++i)
+                    if (core::AcceptPoint(live_.pts, pts[i], 1.f)) {
+                        live_.pts.push_back(pts[i]);
+                        if (withPressure)
+                            live_.pressure.push_back(pressure && i < pressure->size() ? (*pressure)[i] : live_.pressure.back());
+                    }
+                if (!withPressure) live_.pressure.clear();
                 // Forma inteligente: el reloj vuelve a empezar cada vez que el cursor se mueve.
                 if (live_.tool == core::Tool::Pen && core::Dist(p, smartAnchor_) > core::kSmartStillPx) {
                     smartAnchor_ = p;
@@ -651,6 +660,7 @@ void App::FinishStroke(Canvas* c) {
             Stroke orig = live_;
             orig.tool = core::Tool::Pen;
             orig.pts = smartOrig_;
+            orig.pressure = smartOrigPressure_;
             uint32_t id = Sc().Add(orig, nullptr);
             Sc().Replace(id, live_, &ch);
         } else {
@@ -674,7 +684,7 @@ void App::RenderLive() {
         // Solo cambia el final: los últimos puntos (el suavizado depende de los vecinos).
         size_t from = liveRendered_ > 3 ? liveRendered_ - 3 : 0;
         std::vector<Pt> tail(live_.pts.begin() + from, live_.pts.end());
-        dirty = core::Inflate(core::Bounds(tail), live_.width / 2 + live_.border + 2);
+        dirty = core::Inflate(core::Bounds(tail), core::MaxHalfWidth(live_) + live_.border + 2);
     } else {
         dirty = core::Union(liveDrawn_, core::StrokeBounds(live_));
     }
@@ -692,6 +702,8 @@ void App::OnSmartTimer() {
     core::Shape sh;
     if (!core::RecognizeShape(live_.pts, &sh)) return;
     smartOrig_ = live_.pts;
+    smartOrigPressure_ = live_.pressure;
+    live_.pressure.clear();
     live_.tool = sh.tool;
     live_.pts = {sh.a, sh.b};
     smartDone_ = true;

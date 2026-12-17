@@ -20,6 +20,7 @@ class Radial;
 class CropFrame;
 class Notes;
 class Viewer;
+class Mirror;
 bool g_deviceLostFlag();
 
 enum class HotkeyId { Draw = 1, Focus, Hide, Clear, Zoom, Board, Notes, Laser, Count };
@@ -103,6 +104,16 @@ public:
     void StopCountdown();
     void ToggleNotes();
     void ToggleViewer();
+    // Ventana espejo: un clic elige la ventana (o la cierra si ya está abierta).
+    void ToggleMirror();
+    bool OpenMirror(HWND source);
+    void MirrorClosed();
+    void MirrorSourceClosed();
+    void MirrorSurfaceChanged() { ReleaseIdleCanvases(); }
+    bool MirrorVisible() const;
+    bool MirrorPicking() const { return mirrorPick_; }
+    Mirror* GetMirror() const { return mirror_.get(); }
+    Canvas* CanvasOn(HMONITOR h, int* surface);
     void SaveSession();
     void OpenSession();
     void SavePng();
@@ -297,6 +308,10 @@ private:
     std::unique_ptr<Notes> notes_;
     std::wstring notesPath_;
     std::unique_ptr<Viewer> viewer_;
+    std::unique_ptr<Mirror> mirror_;
+    bool mirrorPick_ = false, pickLeavesDraw_ = false;
+    HWND WindowAt(POINT p) const;
+    void EndMirrorPick();
     core::Settings settings_;
     std::wstring settingsPath_;
     std::string lastSettingsText_;
@@ -379,7 +394,7 @@ constexpr UINT WM_APP_WARN = WM_APP + 4;
 constexpr UINT WM_APP_LASER = WM_APP + 5;
 constexpr UINT WM_APP_FOCUS = WM_APP + 6;
 constexpr UINT WM_APP_VIEW = WM_APP + 7;
-constexpr UINT WM_APP_CLOSED = WM_APP + 8;  // wParam 1: notas, 2: vista del espectador
+constexpr UINT WM_APP_CLOSED = WM_APP + 8;  // wParam 1: notas, 2: vista del espectador, 3: espejo
 
 // PNG de 32 bits a partir de píxeles BGRA de arriba abajo (tools.cpp).
 bool EncodePng(const uint32_t* px, int w, int h, std::vector<uint8_t>* out);

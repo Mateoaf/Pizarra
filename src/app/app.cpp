@@ -12,6 +12,7 @@
 #include "app/canvas.h"
 #include "app/gfx.h"
 #include "app/icons.h"
+#include "app/mirror.h"
 #include "app/notes.h"
 #include "app/render.h"
 #include "app/selftest.h"
@@ -106,6 +107,7 @@ int App::Run(const Options& opt) {
 
     notes_.reset();  // guarda las notas
     viewer_.reset();
+    mirror_.reset();
     StopCountdown();
     if (Drawing()) LeaveDraw();
     ExitSpace(false);
@@ -232,6 +234,7 @@ void App::RecoverDevice() {
         RenderClock();
     }
     if (focus) FollowFocus();
+    if (mirror_) mirror_->Rebind();  // sus visuales eran del dispositivo anterior
     RenderOverlay();
     g_gfx.Commit();
     if (!old.empty()) {
@@ -515,6 +518,7 @@ void App::RefreshMonitors() {
         }
     }
     if (bar_ && bar_->Exists()) bar_->PlaceOnMonitor(MonitorFromWindow(bar_->Hwnd(), MONITOR_DEFAULTTONEAREST));
+    if (mirror_) mirror_->Rebind();  // los lienzos se han rehecho
     g_gfx.Commit();
     if (bar_) bar_->Refresh();
 }
@@ -556,7 +560,7 @@ void App::ReleaseIdleCanvases() {
         if (m.canvas && m.surface != drawSurface_ && !scene_.HasStrokes(m.surface) && m.surface != spaceSurface_ &&
             m.surface != dropSurface_ && m.surface != clockSurface_ &&
             !(focusOn_ && m.surface == focusSurface_) && m.canvas.get() != laserCanvas_ &&
-            !(editing_ && m.canvas.get() == textCanvas_)) {
+            !(editing_ && m.canvas.get() == textCanvas_) && !(mirror_ && m.surface == mirror_->Surface())) {
             m.canvas->Destroy();
             m.canvas.reset();
         }
@@ -804,6 +808,7 @@ LRESULT App::HandleMessage(UINT m, WPARAM w, LPARAM l) {
     case WM_APP_CLOSED:
         if (w == 1) NotesClosed();
         else if (w == 2) ViewerClosed();
+        else if (w == 3) MirrorClosed();
         return 0;
     case WM_INPUT:
         // Movimiento del ratón mientras el foco o el láser están puestos: se agrupa en un pintado por fotograma.

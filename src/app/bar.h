@@ -17,7 +17,7 @@ enum class Cmd {
     // filas con varios botones (fase 3)
     MenuZoom, MenuFreeze, MenuBoard, MenuBoardDark, MenuBoardLight, MenuBoardTranslucent, MenuBoardGrid,
     MenuClock1, MenuClock3, MenuClock5, MenuClock10, MenuClockCustom, MenuClockStop,
-    MenuNotes, MenuViewer, MenuSave, MenuOpen, MenuPng,
+    MenuNotes, MenuViewer, MenuMirror, MenuSave, MenuOpen, MenuPng,
 };
 
 // Icono de una herramienta (también lo usa el menú radial). Rectángulo en DIP.

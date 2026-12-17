@@ -147,3 +147,39 @@ El 2026-12-17 el usuario dio la fase 0 por buena sin repetir la lista de comprob
   - Al apagarlo no quedan láser, lienzo ni entrada en bruto.
   - En reposo tras usarlo todo, 53,5 MB.
 - **Pendiente visto de paso:** la app ignora `WM_CLOSE` en su ventana oculta, así que `taskkill` sin `/F` no la cierra.
+
+## Fase 4, paso 1: ventana espejo (2026-12-17)
+
+- **Para qué:** compartir en Discord una sola ventana con las anotaciones encima. Discord, al compartir una ventana, no ve el lienzo, que es otra ventana.
+- **Cómo se abre:** en «Más», «Espejo».
+  - Entra en modo dibujo y el siguiente clic elige la ventana. Ese clic no le llega a ella.
+  - Un marco privado enseña cuál se va a elegir. `Esc` cancela.
+  - Se saltan las ventanas de Pizarra, las del escritorio y la barra de tareas, y las ocultas o minimizadas.
+- **La ventana espejo** es normal y se llama «Pizarra · espejo».
+  - Nunca lleva el título de la otra ventana, y el registro tampoco.
+  - No se excluye de la captura, porque es lo que se comparte.
+  - Se abre a 1:1 en otro monitor si lo hay; si no, a la mitad en una esquina.
+  - Si se cambia su tamaño, la ventana reflejada se encaja con bandas gris oscuro.
+- **Dos miniaturas de DWM, una encima de otra:**
+  - debajo, la de la ventana reflejada (`DwmRegisterThumbnail`);
+  - encima, la del lienzo de su monitor, recortada al marco de esa ventana y a la misma escala.
+  - No se copia ni se repinta nada: el espejo añade unos 0,1 MB.
+  - Se ve lo mismo que en la pantalla: censura, tinta temporal, láser y foco.
+- **Por qué no visuales propios con las mismas superficies, como estaba en el plan:**
+  - Se probaron, y las anotaciones no se veían. DWM dibuja la miniatura encima de todo lo de la ventana destino, incluido su árbol de DirectComposition.
+  - La miniatura del lienzo reutiliza igualmente lo ya pintado, y sale encima porque se registra después.
+- **Sigue a la ventana sin sondear,** con `SetWinEventHook` limitado a su proceso e hilo:
+  - si se mueve o cambia de tamaño, se recoloca;
+  - si se minimiza, sale un mensaje en el espejo y nada de la ventana;
+  - si se cierra, se cierra el espejo con un aviso.
+- **Mientras haya espejo** el lienzo de ese monitor no se destruye, aunque no tenga anotaciones. Si los gráficos o los monitores se rehacen, la miniatura del lienzo se vuelve a enlazar.
+- **Aviso al abrir:** dice qué ventana compartir en Discord y que el sonido del programa puede no transmitirse.
+- **Arreglo de paso:** al destruir un panel se olvidan sus temporizadores. Antes, un aviso que estaba en pantalla al rehacer los gráficos dejaba un temporizador fantasma en la cuenta.
+- **Pruebas:** 179 de integración y 43 de entrada real.
+  - El espejo enseña la ventana y el trazo encima.
+  - La censura tapa el secreto en el espejo en todos los fotogramas mientras se cambia su tamaño.
+  - El espejo sigue a la ventana cuando se mueve.
+  - Con la ventana minimizada no la enseña; al volver, sí.
+  - Tras rehacer los gráficos no hay fugas.
+  - Al cerrar la ventana reflejada se cierra el espejo, sin temporizadores ni lienzo.
+  - `PrintWindow(PW_RENDERFULLCONTENT)` del espejo también ve la ventana y las anotaciones.

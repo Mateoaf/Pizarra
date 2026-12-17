@@ -109,3 +109,8 @@ void StopTimer(HWND h, UINT_PTR id) {
 }
 
 int ActiveTimers() { return (int)g_timers.size(); }
+
+void ForgetTimers(HWND h) {
+    for (auto it = g_timers.begin(); it != g_timers.end();)
+        it = it->first == h ? g_timers.erase(it) : std::next(it);
+}

@@ -10,6 +10,8 @@
 #include "app/bar.h"
 #include "app/canvas.h"
 #include "app/gfx.h"
+#include "app/mirror.h"
+#include "app/radial.h"
 #include "app/notes.h"
 #include "app/render.h"
 #include "app/text.h"
@@ -754,4 +756,106 @@ bool App::OpenSessionFrom(const std::wstring& path, int* skipped) {
     Log("Sesión abierta (%zu trazos, %zu en la pizarra, %d omitidos)", s.screen.size(), s.board.size(), bad);
     if (wasBoard) EnterSpace(Space::Board, false);
     return true;
+}
+
+// ---------------------------------------------------------------- ventana espejo
+
+bool App::MirrorVisible() const { return mirror_ && mirror_->Visible(); }
+
+Canvas* App::CanvasOn(HMONITOR h, int* surface) {
+    for (Monitor& m : monitors_)
+        if (m.handle == h) {
+            *surface = m.surface;
+            return EnsureCanvas(m);
+        }
+    return nullptr;
+}
+
+void App::ToggleMirror() {
+    if (mirror_ || mirrorPick_) {
+        if (mirrorPick_) EndMirrorPick();
+        mirror_.reset();
+        ReleaseIdleCanvases();
+        g_gfx.Commit();
+        if (bar_) bar_->Refresh();
+        return;
+    }
+    // Se elige con un clic en modo dibujo (el clic no llega a la ventana); un marco privado enseña cuál.
+    if (space_ != Space::Screen) LeaveSpace();
+    pickLeavesDraw_ = !Drawing();
+    if (!Drawing()) ToggleDraw();
+    if (!Drawing()) return;
+    if (editing_) FinishText();
+    ClearSelection();
+    mirrorPick_ = true;
+    UpdateCursor();
+    Notify(Tx(S::MirrorPick), 4000);
+    if (bar_) bar_->Refresh();
+}
+
+void App::EndMirrorPick() {
+    mirrorPick_ = false;
+    if (cropFrame_) cropFrame_->Hide();
+    UpdateCursor();
+    if (pickLeavesDraw_ && Drawing()) LeaveDraw();
+    pickLeavesDraw_ = false;
+}
+
+HWND App::WindowAt(POINT p) const {
+    // La primera ventana de verdad bajo el punto, de arriba abajo: ni las de Pizarra, ni ocultas, ni el escritorio.
+    struct Find {
+        POINT p;
+        HWND found;
+    } f{p, nullptr};
+    EnumWindows(
+        [](HWND h, LPARAM l) -> BOOL {
+            auto* f = (Find*)l;
+            if (!IsWindowVisible(h) || IsIconic(h)) return TRUE;
+            if (GetWindowLongPtrW(h, GWL_EXSTYLE) & WS_EX_TRANSPARENT) return TRUE;  // capas que no reciben clics
+            BOOL cloaked = FALSE;
+            DwmGetWindowAttribute(h, DWMWA_CLOAKED, &cloaked, sizeof cloaked);
+            if (cloaked) return TRUE;
+            wchar_t cls[64] = L"";
+            GetClassNameW(h, cls, 64);
+            static const wchar_t* const skip[] = {L"PizarraLienzo",    L"PizarraPanel",     L"PizarraNotas",
+                                                  L"PizarraEspectador", L"PizarraPrincipal", L"PizarraEspejo",
+                                                  L"Progman",          L"WorkerW",          L"Shell_TrayWnd",
+                                                  L"Shell_SecondaryTrayWnd"};
+            for (const wchar_t* s : skip)
+                if (!wcscmp(cls, s)) return TRUE;
+            RECT r{};
+            if (FAILED(DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, &r, sizeof r))) GetWindowRect(h, &r);
+            if (!PtInRect(&r, f->p)) return TRUE;
+            f->found = h;
+            return FALSE;
+        },
+        (LPARAM)&f);
+    return f.found;
+}
+
+bool App::OpenMirror(HWND source) {
+    mirror_.reset();
+    mirror_ = std::make_unique<Mirror>();  // antes de abrirla: los lienzos ya saben qué monitor se refleja
+    if (!mirror_->Open(source)) {
+        mirror_.reset();
+        Notify(Tx(S::ZoomFailed), 4000);
+        ReleaseIdleCanvases();
+        return false;
+    }
+    Notify(Tx(S::MirrorOpened), 7000);
+    if (bar_) bar_->Refresh();
+    return true;
+}
+
+void App::MirrorClosed() {
+    mirror_.reset();
+    ReleaseIdleCanvases();
+    g_gfx.Commit();
+    if (bar_) bar_->Refresh();
+}
+
+void App::MirrorSourceClosed() {
+    if (!mirror_) return;
+    Notify(Tx(S::MirrorSourceGone), 5000);
+    PostMessageW(hwnd_, WM_APP_CLOSED, 3, 0);  // fuera del aviso de Windows
 }

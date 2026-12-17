@@ -289,7 +289,7 @@ const MenuRow kRows[] = {
     {Cmd::None, true, S::Count, {Cmd::MenuZoom, Cmd::MenuFreeze, Cmd::MenuBoard}, 3},
     {Cmd::None, false, S::MenuBackground, {Cmd::MenuBoardDark, Cmd::MenuBoardLight, Cmd::MenuBoardTranslucent, Cmd::MenuBoardGrid}, 4},
     {Cmd::None, false, S::MenuClock, {Cmd::MenuClock1, Cmd::MenuClock3, Cmd::MenuClock5, Cmd::MenuClock10, Cmd::MenuClockCustom}, 5},
-    {Cmd::None, false, S::Count, {Cmd::MenuNotes, Cmd::MenuViewer}, 2},
+    {Cmd::None, false, S::Count, {Cmd::MenuNotes, Cmd::MenuViewer, Cmd::MenuMirror}, 3},
     {Cmd::None, false, S::Count, {Cmd::MenuSave, Cmd::MenuOpen, Cmd::MenuPng}, 3},
     {Cmd::MenuHide, true},
     {Cmd::MenuHideBar, false},
@@ -351,6 +351,7 @@ std::wstring SegLabel(Cmd c) {
     case Cmd::MenuClockStop: return Tx(S::MenuClockStop);
     case Cmd::MenuNotes: return Tx(S::MenuNotes);
     case Cmd::MenuViewer: return Tx(S::MenuViewer);
+    case Cmd::MenuMirror: return Tx(S::MenuMirror);
     case Cmd::MenuSave: return Tx(S::MenuSave);
     case Cmd::MenuOpen: return Tx(S::MenuOpen);
     case Cmd::MenuPng: return Tx(S::MenuPng);
@@ -369,6 +370,7 @@ bool SegActive(Cmd c) {
     case Cmd::MenuBoardGrid: return g_app.BoardGrid();
     case Cmd::MenuNotes: return g_app.NotesVisible();
     case Cmd::MenuViewer: return g_app.ViewerVisible();
+    case Cmd::MenuMirror: return g_app.MirrorVisible() || g_app.MirrorPicking();
     default: return false;
     }
 }
@@ -390,6 +392,7 @@ std::wstring Hint(Cmd c) {
     case Cmd::MenuClockStop: return Tx(S::HintClockStop);
     case Cmd::MenuNotes: return Fmt(S::HintNotes, g_app.HotkeyText(HotkeyId::Notes));
     case Cmd::MenuViewer: return Tx(S::HintViewer);
+    case Cmd::MenuMirror: return Tx(S::HintMirror);
     case Cmd::MenuSave: return Tx(S::HintSave);
     case Cmd::MenuOpen: return Tx(S::HintOpen);
     case Cmd::MenuPng: return Tx(S::HintPng);
@@ -570,6 +573,7 @@ LRESULT Menu::Proc(UINT m, WPARAM w, LPARAM l) {
         case Cmd::MenuClockStop: g_app.StopCountdown(); break;
         case Cmd::MenuNotes: g_app.ToggleNotes(); break;
         case Cmd::MenuViewer: g_app.ToggleViewer(); break;
+        case Cmd::MenuMirror: g_app.ToggleMirror(); break;
         case Cmd::MenuSave: g_app.SaveSession(); break;
         case Cmd::MenuOpen: g_app.OpenSession(); break;
         case Cmd::MenuPng: g_app.SavePng(); break;

@@ -56,6 +56,7 @@ double NowSeconds();  // reloj monótono
 void StartTimer(HWND h, UINT_PTR id, UINT ms);
 void StopTimer(HWND h, UINT_PTR id);
 int ActiveTimers();
+void ForgetTimers(HWND h);  // la ventana se destruye: sus temporizadores se van con ella
 
 // Contadores de trabajo gráfico, para medir el reposo.
 struct Counters {

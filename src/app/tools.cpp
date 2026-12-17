@@ -370,6 +370,15 @@ void App::ResumeInk() {
 
 void App::PointerDown(Canvas* c, Pt screenPt) {
     if (!Drawing() || c->Surface() != drawSurface_ || drag_ != Drag::None) return;
+    if (mirrorPick_) {  // ventana espejo: este clic elige la ventana y no dibuja
+        RECT r = c->Rect();
+        HWND h = WindowAt({r.left + (LONG)screenPt.x, r.top + (LONG)screenPt.y});
+        EndMirrorPick();
+        if (h) OpenMirror(h);
+        else Notify(Tx(S::MirrorNoWindow), 3000);
+        if (bar_) bar_->Refresh();
+        return;
+    }
     if (ClockHit(c, screenPt)) {  // un clic en la cuenta atrás la para
         StopCountdown();
         return;
@@ -910,6 +919,14 @@ bool App::Char(wchar_t ch) {
 void App::PointerHover(Canvas* c, Pt p) {
     if (!Drawing() || c->Surface() != drawSurface_) return;
     if (Zooming() && c->Surface() == spaceSurface_) FollowZoom(c, p);
+    if (mirrorPick_ && cropFrame_) {  // marco privado alrededor de la ventana que se elegiría
+        RECT r = c->Rect(), f{};
+        if (HWND h = WindowAt({r.left + (LONG)p.x, r.top + (LONG)p.y});
+            h && SUCCEEDED(DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, &f, sizeof f)))
+            cropFrame_->SetRect(f);
+        else
+            cropFrame_->Hide();
+    }
     if (tool_ == core::Tool::Select) SetCursor(Cursor());
     if (tool_ != core::Tool::Laser) return;
     AddLaserPoint(c, p);
@@ -1312,7 +1329,7 @@ void App::ClipboardMessage(UINT m) {
 // ---------------------------------------------------------------- cursor y teclado
 
 HCURSOR App::Cursor() {
-    if (cropArmed_) return LoadCursorW(nullptr, IDC_CROSS);
+    if (cropArmed_ || mirrorPick_) return LoadCursorW(nullptr, IDC_CROSS);
     switch (tool_) {
     case core::Tool::Text:
         return LoadCursorW(nullptr, IDC_IBEAM);
@@ -1399,6 +1416,7 @@ bool App::Key(UINT vk) {
         // Cierra lo que esté abierto; si no hay nada, vuelve al ratón.
         if (radial_ && radial_->Visible()) radial_->Close();
         else if (bar_ && bar_->menu.Visible()) bar_->menu.Close();
+        else if (mirrorPick_) EndMirrorPick();
         else if (cropArmed_) {
             cropArmed_ = false;
             UpdateCursor();

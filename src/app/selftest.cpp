@@ -17,6 +17,7 @@
 #include "app/canvas.h"
 #include "app/capture.h"
 #include "app/gfx.h"
+#include "app/mirror.h"
 #include "app/notes.h"
 #include "app/radial.h"
 #include "app/render.h"
@@ -164,6 +165,47 @@ HWND MakeSecret(RECT r) {
     RegisterClassW(&wc);
     HWND h = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, wc.lpszClassName, L"", WS_POPUP, r.left,
                              r.top, r.right - r.left, r.bottom - r.top, nullptr, nullptr, wc.hInstance, nullptr);
+    ShowWindow(h, SW_SHOWNOACTIVATE);
+    UpdateWindow(h);
+    return h;
+}
+
+// Ventana de origen para el espejo: barras de colores (ni blanco, ni negro, ni rojo) y un secreto en (350,50)-(550,170).
+constexpr uint32_t kBars[4] = {0xFF3060D0, 0xFF30B050, 0xFFE08020, 0xFF9040C0};
+LRESULT CALLBACK SourceProc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    if (m == WM_MOUSEACTIVATE) return MA_NOACTIVATE;
+    if (m == WM_PAINT) {
+        PAINTSTRUCT ps;
+        HDC dc = BeginPaint(h, &ps);
+        RECT r;
+        GetClientRect(h, &r);
+        for (int x = 0, i = 0; x < r.right; x += 40, ++i) {
+            uint32_t c = kBars[i % 4];
+            HBRUSH b = CreateSolidBrush(RGB((c >> 16) & 255, (c >> 8) & 255, c & 255));
+            RECT bar = {x, 0, x + 40, r.bottom};
+            FillRect(dc, &bar, b);
+            DeleteObject(b);
+        }
+        HBRUSH black = (HBRUSH)GetStockObject(BLACK_BRUSH), white = (HBRUSH)GetStockObject(WHITE_BRUSH);
+        for (int y = 50; y < 170; y += 8)
+            for (int x = 350; x < 550; x += 8) {
+                RECT c = {x, y, x + 8, y + 8};
+                FillRect(dc, &c, ((x + y) / 8) % 2 ? black : white);
+            }
+        EndPaint(h, &ps);
+        return 0;
+    }
+    return DefWindowProcW(h, m, w, l);
+}
+
+HWND MakeSource(RECT r) {
+    WNDCLASSW wc{};
+    wc.lpfnWndProc = SourceProc;
+    wc.hInstance = GetModuleHandleW(nullptr);
+    wc.lpszClassName = L"PizarraPruebaOrigen";
+    RegisterClassW(&wc);
+    HWND h = CreateWindowExW(WS_EX_TOPMOST | WS_EX_NOACTIVATE, wc.lpszClassName, L"", WS_POPUP, r.left, r.top, r.right - r.left,
+                             r.bottom - r.top, nullptr, nullptr, wc.hInstance, nullptr);
     ShowWindow(h, SW_SHOWNOACTIVATE);
     UpdateWindow(h);
     return h;
@@ -1501,6 +1543,150 @@ int RunSelfTest(const std::wstring& reportPath) {
         MoveMouse(cursor0);
         DestroyWindow(gray);
         Pump(300);
+    }
+
+    // 26. Ventana espejo: la ventana elegida con sus anotaciones; la censura tapa también en el espejo.
+    {
+        HWND gray = MakeBackground(mr);
+        const int sx = 100, sy = 150;  // origen en coordenadas del monitor, 600 x 400
+        HWND src = MakeSource({mr.left + sx, mr.top + sy, mr.left + sx + 600, mr.top + sy + 400});
+        Pump(200);
+        g_app.SetColor(0, false);
+        g_app.AddStrokeForTest(surface, MakeStroke(core::Tool::Pen, Seg({sx + 50.f, sy + 300.f}, {sx + 350.f, sy + 300.f}), 12, 4));
+        g_app.AddStrokeForTest(surface, MakeStroke(core::Tool::Censor, {{sx + 340.f, sy + 40.f}, {sx + 560.f, sy + 180.f}}, 0, 0,
+                                                   0xFF000000));
+        double memM0 = privateMb();
+        // Elegirla con un clic: el clic no llega a la ventana y se vuelve al modo ratón.
+        g_app.ToggleMirror();
+        bool picking = g_app.MirrorPicking() && g_app.Drawing();
+        cv = canvas();
+        if (cv) {
+            g_app.PointerHover(cv, {sx + 200.f, sy + 100.f});
+            g_app.PointerDown(cv, {sx + 200.f, sy + 100.f});
+            g_app.PointerUp(cv);
+        }
+        Pump(300);
+        Mirror* mir = g_app.GetMirror();
+        Check(picking && mir && mir->Source() == src && g_app.MirrorVisible() && !g_app.Drawing(),
+              "Espejo: se elige la ventana con un clic y se vuelve al ratón");
+        if (mir) {
+            SetWindowPos(mir->Hwnd(), HWND_TOPMOST, mr.left + 900, mr.top + 150, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
+            mir->SetClientSize(600, 400);
+            Pump(400);
+            POINT o = {0, 0};
+            ClientToScreen(mir->Hwnd(), &o);
+            const float ox = (float)(o.x - mr.left), oy = (float)(o.y - mr.top);
+            RECT d = mir->Dest();
+            Check(d.left == 0 && d.top == 0 && d.right == 600 && d.bottom == 400 && std::fabs(mir->Scale() - 1) < 0.001f,
+                  "El espejo encaja la ventana a 1:1", "%ld,%ld-%ld,%ld a %.3f", d.left, d.top, d.right, d.bottom, mir->Scale());
+            grab();
+            uint32_t sBar = px(sx + 30.f, sy + 50.f), mBar = px(ox + 30, oy + 50);
+            Check(Near(mBar, sBar, 10) && Near(mBar, kBars[0], 20), "El espejo enseña la ventana (miniatura de DWM)",
+                  "origen %s, espejo %s", Hex(sBar), Hex(mBar));
+            uint32_t mPen = px(ox + 200, oy + 300);
+            Check(Near(mPen, 0xFFFFD60A, 30), "El espejo lleva las anotaciones encima", "%s", Hex(mPen));
+            RECT mirrorArea = {(LONG)ox, (LONG)oy, (LONG)ox + 720, (LONG)oy + 480};
+            auto leakIn = [&](RECT r) {  // píxeles del secreto (blanco, negro) en una zona del monitor
+                long n = 0;
+                for (int y = std::max(0L, r.top); y < std::min((LONG)mh, r.bottom); y += 2)
+                    for (int x = std::max(0L, r.left); x < std::min((LONG)mw, r.right); x += 2) {
+                        uint32_t p = cap.Px(x, y);
+                        n += (R(p) > 245 && G(p) > 245 && B(p) > 245) || (R(p) < 10 && G(p) < 10 && B(p) < 10);
+                    }
+                return n;
+            };
+            int coverM = countNear({ox + 350, oy + 50, ox + 550, oy + 170}, kCensorBase, 4) +
+                         countNear({ox + 350, oy + 50, ox + 550, oy + 170}, kCensorStripe, 4);
+            Check(coverM >= 200 * 120 - 10 && leakIn(mirrorArea) == 0, "La censura tapa el secreto también en el espejo",
+                  "%d de %d píxeles de censura", coverM, 200 * 120);
+            // Cambiar el tamaño del espejo, fotograma a fotograma: nunca asoma el secreto.
+            long mf = 0, mbad = 0, mworst = 0;
+            auto mirrorFrame = [&] {
+                long n = leakIn(mirrorArea);
+                ++mf;
+                if (n) ++mbad;
+                mworst = std::max(mworst, n);
+            };
+            auto watchMirror = [&](DWORD ms, const std::function<void()>& action) {
+                bool done = false;
+                cap.Grab(ms, [&] {
+                    if (!done) {
+                        done = true;
+                        action();
+                    }
+                    PumpNow();
+                }, mirrorFrame);
+            };
+            const int sizes[][2] = {{500, 330}, {700, 470}, {450, 300}, {660, 380}, {600, 400}};
+            for (auto& sz : sizes) watchMirror(250, [&] { mir->SetClientSize(sz[0], sz[1]); });
+            Check(mf > 5 && mbad == 0, "Al cambiar el tamaño del espejo la censura tapa en todos los fotogramas",
+                  "%ld fotogramas, %ld con fugas (máx. %ld)", mf, mbad, mworst);
+            // Sigue a la ventana: la anotación se queda en la pantalla y en el espejo se desplaza igual.
+            SetWindowPos(src, nullptr, mr.left + sx + 40, mr.top + sy + 20, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+            Pump(300);
+            grab();
+            uint32_t fBar = px(ox + 30, oy + 50), fPen = px(ox + 160, oy + 280);
+            Check(Near(fBar, px(sx + 70.f, sy + 70.f), 10) && Near(fPen, 0xFFFFD60A, 30), "El espejo sigue a la ventana cuando se mueve",
+                  "ventana %s, trazo %s", Hex(fBar), Hex(fPen));
+            SetWindowPos(src, nullptr, mr.left + sx, mr.top + sy, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+            Pump(300);
+            // Minimizada: el espejo lo dice y no enseña nada de ella.
+            ShowWindow(src, SW_MINIMIZE);
+            Pump(500);
+            grab();
+            uint32_t minPx = px(ox + 30, oy + 50);
+            Check(!Near(minPx, kBars[0], 30) && leakIn(mirrorArea) == 0, "Con la ventana minimizada el espejo no la enseña",
+                  "%s", Hex(minPx));
+            ShowWindow(src, SW_SHOWNOACTIVATE);
+            Pump(500);
+            grab();
+            Check(Near(px(ox + 30, oy + 50), kBars[0], 20), "Al volver, el espejo la enseña otra vez");
+            // Así la vería un programa que captura la ventana con PrintWindow (solo informativo).
+            {
+                RECT wr;
+                GetWindowRect(mir->Hwnd(), &wr);
+                int ww = wr.right - wr.left, wh = wr.bottom - wr.top;
+                BITMAPINFO bi{};
+                bi.bmiHeader = {sizeof bi.bmiHeader, ww, -wh, 1, 32};
+                HDC scr = GetDC(nullptr), mem = CreateCompatibleDC(scr);
+                uint32_t* bits = nullptr;
+                HBITMAP dib = CreateDIBSection(scr, &bi, DIB_RGB_COLORS, (void**)&bits, nullptr, 0);
+                HGDIOBJ old = SelectObject(mem, dib);
+                BOOL ok = PrintWindow(mir->Hwnd(), mem, 2 /* PW_RENDERFULLCONTENT */);
+                GdiFlush();
+                int cx0 = o.x - wr.left, cy0 = o.y - wr.top;
+                uint32_t pb = bits[(size_t)(cy0 + 50) * ww + cx0 + 30], pp = bits[(size_t)(cy0 + 300) * ww + cx0 + 200];
+                Line("  PrintWindow del espejo (%s): ventana %s (%s), anotaciones %s (%s)", ok ? "sí" : "falló",
+                     Near(pb, kBars[0], 20) ? "sí" : "no", Hex(pb), Near(pp, 0xFFFFD60A, 30) ? "sí" : "no", Hex(pp));
+                SelectObject(mem, old);
+                DeleteObject(dib);
+                DeleteDC(mem);
+                ReleaseDC(nullptr, scr);
+            }
+            // Se rehacen los gráficos: el espejo vuelve a tener sus anotaciones y la censura no deja ver nada.
+            mf = mbad = 0;
+            watchMirror(1200, [&] { g_deviceLost = true; });
+            bar = g_app.GetBar();
+            grab();
+            Check(mbad == 0 && Near(px(ox + 200, oy + 300), 0xFFFFD60A, 30) && g_app.MirrorVisible(),
+                  "Tras rehacer los gráficos el espejo sigue con sus anotaciones, sin fugas", "%ld fotogramas, %ld con fugas", mf,
+                  mbad);
+            Line("  memoria privada: %.1f MB antes del espejo, %.1f con él", memM0, privateMb());
+        }
+        // Al cerrar la ventana de origen se cierra el espejo y no deja nada.
+        DestroyWindow(src);
+        Pump(400);
+        Check(!g_app.MirrorVisible() && !g_app.GetMirror(), "Al cerrarse la ventana, el espejo se cierra");
+        if (g_app.GetBar() && g_app.GetBar()->toast.Hwnd()) SendMessageW(g_app.GetBar()->toast.Hwnd(), WM_LBUTTONUP, 0, 0);
+        Pump(100);
+        Check(ActiveTimers() == 0, "El espejo no deja temporizadores", "%d", ActiveTimers());
+        g_app.ClearAll();
+        g_app.ConfirmClearCensors(true);
+        bar = g_app.GetBar();
+        bar->confirm.Close();
+        DestroyWindow(gray);
+        Pump(300);
+        Check(g_app.CanvasCount() == 0, "Sin espejo ni anotaciones no queda lienzo", "%d", g_app.CanvasCount());
     }
 
     // 10. Reposo: nada se pinta, ningún temporizador, CPU casi nula.

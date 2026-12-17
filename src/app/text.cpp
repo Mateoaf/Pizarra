@@ -117,6 +117,16 @@ static constexpr Entry kText[] = {
     {S::ZoomFailed, L"No se ha podido capturar la pantalla", L"Could not capture the screen"},
     {S::MenuBackground, L"Fondo", L"Background"},
     {S::MenuPointer, L"Láser sin dejar de usar el ratón (%ls)", L"Laser while still using the mouse (%ls)"},
+    {S::MenuMirror, L"Espejo", L"Mirror"},
+    {S::HintMirror, L"Ventana espejo: una ventana con tus anotaciones, para compartir en Discord solo esa ventana",
+     L"Mirror window: one window with your annotations, to share only that window in Discord"},
+    {S::MirrorTitle, L"Pizarra · espejo", L"Pizarra · mirror"},
+    {S::MirrorPick, L"Haz clic en la ventana que quieres compartir. Esc: cancelar", L"Click the window you want to share. Esc: cancel"},
+    {S::MirrorNoWindow, L"Ahí no hay ninguna ventana que reflejar", L"There is no window to mirror there"},
+    {S::MirrorOpened, L"En Discord, comparte la ventana «Pizarra · espejo». El sonido del programa puede no transmitirse.",
+     L"In Discord, share the window \"Pizarra · mirror\". The program's sound may not be transmitted."},
+    {S::MirrorMinimized, L"La ventana reflejada está minimizada", L"The mirrored window is minimized"},
+    {S::MirrorSourceGone, L"Se ha cerrado la ventana reflejada", L"The mirrored window was closed"},
 };
 
 // Cada texto en la posición de su identificador: un error de orden no compila.

@@ -66,7 +66,10 @@ void Panel::Destroy() {
     surf_.reset();
     visual_.reset();
     target_.reset();
-    if (hwnd_) DestroyWindow(hwnd_);
+    if (hwnd_) {
+        ForgetTimers(hwnd_);
+        DestroyWindow(hwnd_);
+    }
     hwnd_ = nullptr;
 }
 

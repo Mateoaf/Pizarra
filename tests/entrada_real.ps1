@@ -1,6 +1,6 @@
 ﻿# Prueba con entrada sintética sobre la app real: atajo, trazo con el ratón, Esc, foco, dibujo momentáneo,
 # menú radial, Mayús, forma inteligente, texto, borrador, foco en modo ratón y copiar; de la fase 3, zoom con la
-# rueda, congelar, páginas de la pizarra y escribir en las notas.
+# rueda, congelar, páginas de la pizarra y escribir en las notas; láser en modo ratón.
 # Espera a que el usuario no toque el equipo y aborta si el lienzo no está bajo el cursor antes de pulsar.
 # Guarda y repone los ajustes, las notas y el texto del portapapeles del usuario.
 param([string]$Exe = "$PSScriptRoot\..\build\Pizarra.exe", [int]$Reposo = 10, [string]$Captura = "")
@@ -242,6 +242,24 @@ try {
   Pulsa 0x11, 0x12, 0x42
   Pulsa 0x1B
   Memoria "copiar"
+  # 16. Láser en modo ratón: Ctrl+Alt+L, la estela sigue al cursor y el clic llega a la ventana de debajo.
+  $fondo = [Fondo]::Abre($cx - 500, $cy - 250, 1000, 500)
+  Start-Sleep -Milliseconds 500
+  [W]::SetCursorPos($cx - 300, $cy) | Out-Null
+  Pulsa 0x11, 0x12, 0x4C
+  Start-Sleep -Milliseconds 200
+  for ($i = 1; $i -le 30; $i++) { [W]::Move($cx - 300 + $i * 15, $cy); Start-Sleep -Milliseconds 10 }
+  $nl = [W]::Yellow($cx - 320, $cy - 20, $cx + 170, $cy + 20)
+  $clase = [W]::ClassAt($cx + 150, $cy)
+  Comprueba ($nl -gt 100) "Ctrl+Alt+L: la estela del láser sigue al ratón ($nl píxeles)"
+  Comprueba ($clase -like "WindowsForms*") "Con el láser, debajo del cursor está la ventana de debajo ($clase)"
+  if ($clase -like "WindowsForms*") { $c0 = [Fondo]::Clics; [W]::Down(); [W]::Up(); Start-Sleep -Milliseconds 200
+    Comprueba ([Fondo]::Clics -eq $c0 + 1) "Con el láser, el clic llega a la ventana de debajo" }
+  Pulsa 0x11, 0x12, 0x4C
+  Start-Sleep -Milliseconds 300
+  Comprueba ([W]::Yellow($cx - 320, $cy - 20, $cx + 170, $cy + 20) -lt 30) "Ctrl+Alt+L otra vez quita el láser"
+  $fondo.Cierra(); $fondo = $null
+  Memoria "el láser"
   # 12. Zoom congelado: Ctrl+Alt+Z amplía lo que hay (también un trazo), la rueda amplía más y Esc lo suelta.
   $fondo = [Fondo]::Abre(0, 0, [W]::GetSystemMetrics(0), [W]::GetSystemMetrics(1))
   Start-Sleep -Milliseconds 500
@@ -339,7 +357,7 @@ try {
   $app.Refresh(); $mb = $app.PrivateMemorySize64 / 1MB; $cpu0 = $app.TotalProcessorTime.TotalMilliseconds
   Start-Sleep -Seconds 3
   $app.Refresh(); $cpu = $app.TotalProcessorTime.TotalMilliseconds - $cpu0
-  Comprueba ($mb -lt 60) ("Memoria privada en reposo tras usarla (foco, copiar, zoom, congelar, pizarra y notas), con el portapapeles ya en otra cosa: {0:N1} MB" -f $mb)
+  Comprueba ($mb -lt 60) ("Memoria privada en reposo tras usarla (foco, láser, copiar, zoom, congelar, pizarra y notas), con el portapapeles ya en otra cosa: {0:N1} MB" -f $mb)
   Comprueba ($cpu -lt 30) ("CPU en reposo: {0:N0} ms en 3 s" -f $cpu)
 } catch { $mal++; "[ABORTADO] $_" }
 finally {

@@ -131,3 +131,19 @@ El 2026-12-17 el usuario dio la fase 0 por buena sin repetir la lista de comprob
   - 60,9 MB mientras la copia de la pantalla sigue en el portapapeles;
   - abrir el zoom, 1,4 MB;
   - 0 ms de CPU en 3 s de reposo, sin pintados ni temporizadores.
+
+**Fase 3 aprobada por el usuario** tras probarla en Discord.
+
+## Láser en modo ratón (2026-12-17)
+
+- **Problema:** el láser era solo una herramienta del modo dibujo, en el que el lienzo se queda con los clics. Mientras se señalaba no se podía hacer clic ni desplazarse con la rueda en lo que se enseñaba.
+- **`Ctrl+Alt+L` (`atajo_laser`, y una casilla en «Más»):** enciende y apaga un láser que sigue al cursor sin entrar en modo dibujo. El lienzo sigue dejando pasar clics, rueda y teclado.
+- **Cómo sigue al cursor:** con la misma entrada en bruto del ratón que el foco (`RIDEV_INPUTSINK`). Está registrada solo mientras el foco o este láser están puestos, y nunca incluye el teclado. Cada mensaje de movimiento añade un punto, solo si el cursor ha cambiado de píxel, y el pintado va al ritmo de siempre (15 ms).
+- **Qué se ve:** la flecha del ratón se sigue viendo junto a la punta. Con el ratón quieto, la estela se apaga y queda la punta, sin pintados ni temporizadores.
+- **La `L` del modo dibujo no cambia.** Donde se dibuja con la herramienta láser, la estela la pinta el lienzo, para no duplicar puntos.
+- **Pruebas:** 166 de integración y 43 de entrada real.
+  - Con el ratón de verdad: la estela sigue al cursor y los clics llegan a la ventana de debajo.
+  - Quieto, no se pinta nada.
+  - Al apagarlo no quedan láser, lienzo ni entrada en bruto.
+  - En reposo tras usarlo todo, 53,5 MB.
+- **Pendiente visto de paso:** la app ignora `WM_CLOSE` en su ventana oculta, así que `taskkill` sin `/F` no la cierra.

@@ -35,8 +35,11 @@ const wchar_t kMainClass[] = L"PizarraPrincipal";
 const wchar_t kRunKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 
 const char* const kHotkeyKey[] = {"",           "atajo_dibujar", "atajo_foco",    "atajo_ocultar",
-                                  "atajo_borrar", "atajo_zoom",    "atajo_pizarra", "atajo_notas"};
-const char* const kHotkeyDefault[] = {"", "Ctrl+Alt+D", "Ctrl+Alt+F", "Ctrl+Alt+H", "Ctrl+Alt+B", "Ctrl+Alt+Z", "Ctrl+Alt+K", "Ctrl+Alt+N"};
+                                  "atajo_borrar", "atajo_zoom",    "atajo_pizarra", "atajo_notas",
+                                  "atajo_laser"};
+const char* const kHotkeyDefault[] = {"",           "Ctrl+Alt+D", "Ctrl+Alt+F", "Ctrl+Alt+H", "Ctrl+Alt+B",
+                                      "Ctrl+Alt+Z", "Ctrl+Alt+K", "Ctrl+Alt+N", "Ctrl+Alt+L"};
+static_assert(sizeof kHotkeyDefault / sizeof kHotkeyDefault[0] == (size_t)HotkeyId::Count, "un atajo sin tecla");
 static_assert(sizeof kHotkeyKey / sizeof kHotkeyKey[0] == (size_t)HotkeyId::Count, "un atajo sin nombre");
 const char* const kBoardStyle[] = {"oscura", "clara", "translucida"};
 
@@ -430,6 +433,9 @@ void App::OnHotkey(HotkeyId id) {
     case HotkeyId::Notes:
         ToggleNotes();
         break;
+    case HotkeyId::Laser:
+        SetPointer(!pointerOn_);
+        break;
     default:
         break;
     }
@@ -800,11 +806,12 @@ LRESULT App::HandleMessage(UINT m, WPARAM w, LPARAM l) {
         else if (w == 2) ViewerClosed();
         return 0;
     case WM_INPUT:
-        // Movimiento del ratón mientras el foco está puesto: se agrupa en un pintado por fotograma.
+        // Movimiento del ratón mientras el foco o el láser están puestos: se agrupa en un pintado por fotograma.
         if (focusOn_ && !focusPending_) {
             focusPending_ = true;
             PostMessageW(hwnd_, WM_APP_FOCUS, 0, 0);
         }
+        if (pointerOn_) FollowPointer();
         break;
     case WM_APP_TRAY:
         switch (LOWORD(l)) {

@@ -22,7 +22,7 @@ class Notes;
 class Viewer;
 bool g_deviceLostFlag();
 
-enum class HotkeyId { Draw = 1, Focus, Hide, Clear, Zoom, Board, Notes, Count };
+enum class HotkeyId { Draw = 1, Focus, Hide, Clear, Zoom, Board, Notes, Laser, Count };
 // Dónde se dibuja: la pantalla, la pizarra o la imagen congelada (zoom o congelar). Cada uno con su historial.
 enum class Space { Screen, Board, Frozen };
 enum class BoardStyle { Dark, Light, Translucent };
@@ -49,6 +49,7 @@ public:
     bool Temporal() const { return temporal_; }
     bool Rounded() const { return rounded_; }
     bool FocusOn() const { return focusOn_; }
+    bool PointerOn() const { return pointerOn_; }  // láser en modo ratón (Ctrl+Alt+L)
     bool FocusRect() const { return focusRect_; }
     bool TextMono() const { return textMono_; }
     bool TextBackground() const { return textBackground_; }
@@ -80,6 +81,7 @@ public:
     void SetRounded(bool on);
     void SetHidden(bool on);
     void SetFocus(bool on);
+    void SetPointer(bool on);
     void SetFocusRect(bool rect);
     void SetTextMono(bool on);
     void SetTextBackground(bool on);
@@ -225,6 +227,9 @@ private:
     void FollowFocus();
     void UpdateFocusShape();
     void SetRawInput(bool on);
+    void UpdateRawInput() { SetRawInput(focusOn_ || pointerOn_); }
+    void AddLaserPoint(Canvas* c, core::Pt p);
+    void FollowPointer();
     void OnSmartTimer();
     void UpdateCursor();
     bool CaptureToClipboard(HMONITOR mon, RECT screenRect);
@@ -343,7 +348,8 @@ private:
     std::vector<LaserPoint> laser_;
     Canvas* laserCanvas_ = nullptr;
     core::Box laserDrawn_;
-    bool laserPending_ = false;
+    bool laserPending_ = false, pointerOn_ = false;
+    POINT pointerAt_{LONG_MIN, LONG_MIN};
     double laserAt_ = 0, focusAt_ = 0;  // último pintado
     // Foco.
     bool focusOn_ = false, focusRect_ = false, focusPending_ = false, rawInput_ = false;

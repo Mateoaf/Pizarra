@@ -281,7 +281,8 @@ struct MenuRow {
     int nsegs = 0;
 };
 const MenuRow kRows[] = {
-    {Cmd::MenuFocusRect, true},
+    {Cmd::MenuPointer, true},
+    {Cmd::MenuFocusRect, false},
     {Cmd::MenuTextMono, false},
     {Cmd::MenuTextBackground, false},
     {Cmd::MenuRounded, false},
@@ -489,12 +490,13 @@ void Menu::Paint(ID2D1DeviceContext* dc, float w, float h) {
         if (hover_ == row.cmd) dc->FillRoundedRectangle(D2D1::RoundedRect(r, 5, 5), ui::Brush(dc, ui::kBgHover));
         Cmd rc = row.cmd;
         bool checked = (rc == Cmd::MenuRounded && g_app.Rounded()) || (rc == Cmd::MenuHide && g_app.Hidden()) ||
-                       (rc == Cmd::MenuFocusRect && g_app.FocusRect()) || (rc == Cmd::MenuTextMono && g_app.TextMono()) ||
+                       (rc == Cmd::MenuFocusRect && g_app.FocusRect()) || (rc == Cmd::MenuPointer && g_app.PointerOn()) || (rc == Cmd::MenuTextMono && g_app.TextMono()) ||
                        (rc == Cmd::MenuTextBackground && g_app.TextBackground());
         if (checked) Poly(dc, {{r.left + 10, top + 16}, {r.left + 14, top + 20}, {r.left + 22, top + 11}}, ui::kText, 2);
         std::wstring label;
         switch (rc) {
         case Cmd::MenuFocusRect: label = Tx(S::MenuFocusRect); break;
+        case Cmd::MenuPointer: label = Fmt(S::MenuPointer, g_app.HotkeyText(HotkeyId::Laser)); break;
         case Cmd::MenuTextMono: label = Tx(S::MenuTextMono); break;
         case Cmd::MenuTextBackground: label = Tx(S::MenuTextBackground); break;
         case Cmd::MenuRounded: label = Tx(S::MenuRounded); break;
@@ -541,6 +543,7 @@ LRESULT Menu::Proc(UINT m, WPARAM w, LPARAM l) {
         // Las opciones se quedan abiertas para poder marcar varias; las acciones lo cierran.
         switch (c) {
         case Cmd::MenuFocusRect: g_app.SetFocusRect(!g_app.FocusRect()); Invalidate(); return 0;
+        case Cmd::MenuPointer: g_app.SetPointer(!g_app.PointerOn()); Invalidate(); return 0;
         case Cmd::MenuTextMono: g_app.SetTextMono(!g_app.TextMono()); Invalidate(); return 0;
         case Cmd::MenuTextBackground: g_app.SetTextBackground(!g_app.TextBackground()); Invalidate(); return 0;
         case Cmd::MenuRounded: g_app.SetRounded(!g_app.Rounded()); Invalidate(); return 0;

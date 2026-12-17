@@ -912,6 +912,10 @@ void App::PointerHover(Canvas* c, Pt p) {
     if (Zooming() && c->Surface() == spaceSurface_) FollowZoom(c, p);
     if (tool_ == core::Tool::Select) SetCursor(Cursor());
     if (tool_ != core::Tool::Laser) return;
+    AddLaserPoint(c, p);
+}
+
+void App::AddLaserPoint(Canvas* c, Pt p) {
     if (laserCanvas_ && laserCanvas_ != c) ClearLaserTrail();
     laserCanvas_ = c;
     laser_.push_back({p, NowSeconds()});
@@ -919,6 +923,37 @@ void App::PointerHover(Canvas* c, Pt p) {
         laserPending_ = true;
         PostMessageW(hwnd_, WM_APP_LASER, 0, 0);
     }
+}
+
+// Láser en modo ratón: el lienzo deja pasar los clics y la estela sigue al cursor por la entrada en bruto.
+void App::SetPointer(bool on) {
+    if (on == pointerOn_) return;
+    pointerOn_ = on;
+    pointerAt_ = {LONG_MIN, LONG_MIN};
+    UpdateRawInput();
+    if (on) {
+        FollowPointer();
+    } else {
+        ClearLaserTrail();
+        ReleaseIdleCanvases();
+        g_gfx.Commit();
+    }
+    Log(on ? "Láser en modo ratón" : "Láser en modo ratón apagado");
+    if (bar_) bar_->Refresh();
+}
+
+void App::FollowPointer() {
+    if (!pointerOn_) return;
+    POINT p;
+    GetCursorPos(&p);
+    if (p.x == pointerAt_.x && p.y == pointerAt_.y) return;  // varios mensajes por píxel: uno basta
+    pointerAt_ = p;
+    Monitor* m = MonitorAt(p);
+    if (!m) return;
+    // Donde se dibuja con la herramienta láser, ya lo pinta el lienzo con su propio movimiento.
+    if (Drawing() && m->surface == drawSurface_ && tool_ == core::Tool::Laser) return;
+    Canvas* c = EnsureCanvas(*m);
+    if (c) AddLaserPoint(c, c->ToLocal(p));
 }
 
 void App::PointerLeave(Canvas* c) {
@@ -977,7 +1012,7 @@ float App::FocusDiameterPx(int surface) const {
 
 void App::SetRawInput(bool on) {
     if (on == rawInput_) return;
-    // Solo el ratón, y solo mientras el foco está puesto: nunca el teclado.
+    // Solo el ratón, y solo mientras el foco o el láser en modo ratón están puestos: nunca el teclado.
     RAWINPUTDEVICE rid{0x01, 0x02, (DWORD)(on ? RIDEV_INPUTSINK : RIDEV_REMOVE), on ? hwnd_ : nullptr};
     if (RegisterRawInputDevices(&rid, 1, sizeof rid)) rawInput_ = on;
     else Log("RegisterRawInputDevices falló: %lu", GetLastError());
@@ -986,12 +1021,11 @@ void App::SetRawInput(bool on) {
 void App::SetFocus(bool on) {
     if (on == focusOn_) return;
     focusOn_ = on;
+    UpdateRawInput();
     if (on) {
-        SetRawInput(true);
         focusSurface_ = -1;
         FollowFocus();
     } else {
-        SetRawInput(false);
         StopTimer(hwnd_, kTimerFocus);
         if (Canvas* c = CanvasFor(focusSurface_)) c->HideFocus();
         focusSurface_ = -1;

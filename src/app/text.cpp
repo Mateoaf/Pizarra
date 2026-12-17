@@ -116,6 +116,7 @@ static constexpr Entry kText[] = {
     {S::ViewerTitle, L"Vista a 720p · monitor %ls · clic: otro monitor", L"720p view · monitor %ls · click: next monitor"},
     {S::ZoomFailed, L"No se ha podido capturar la pantalla", L"Could not capture the screen"},
     {S::MenuBackground, L"Fondo", L"Background"},
+    {S::MenuPointer, L"Láser sin dejar de usar el ratón (%ls)", L"Laser while still using the mouse (%ls)"},
 };
 
 // Cada texto en la posición de su identificador: un error de orden no compila.

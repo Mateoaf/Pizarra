@@ -860,6 +860,46 @@ int RunSelfTest(const std::wstring& reportPath) {
     Pump(100);
     Check(g_app.CanvasCount() == 0, "Sin foco ni anotaciones no queda lienzo", "%d", g_app.CanvasCount());
 
+    // 25. Láser en modo ratón (Ctrl+Alt+L): sigue al cursor sin quitar los clics a la ventana de debajo.
+    {
+        g_app.SetColor(0, false);
+        POINT la = {mr.left + (LONG)(L + 200), mr.top + (LONG)(T + 500)};
+        RECT trailBox = {(LONG)L + 180, (LONG)T + 480, (LONG)L + 720, (LONG)T + 520};
+        MoveMouse(la);
+        Pump(100);
+        g_app.SetPointer(true);
+        Check(g_app.PointerOn() && g_app.RawInputActive() && !g_app.Drawing(),
+              "Ctrl+Alt+L: láser en modo ratón, escuchando solo el ratón");
+        for (int i = 1; i <= 25; ++i) {
+            MoveMouse({la.x + i * 20, la.y});
+            Pump(12);
+        }
+        Pump(30);
+        grab(150);
+        double trail = notGray(trailBox);
+        POINT tip = {la.x + 500, la.y};
+        uint32_t tipPx = px((float)(tip.x - mr.left), (float)(tip.y - mr.top));
+        Check(trail > 5 && !Near(tipPx, kGray, 12), "El láser sigue al cursor en modo ratón",  // punta de centro blanco
+              "%.1f %% de la franja, punta %s", trail, Hex(tipPx));
+        Check(WindowFromPoint(tip) == back, "Con el láser, los clics llegan a la ventana de debajo");
+        Pump(800);  // la estela se apaga; la punta se queda bajo el cursor
+        grab();
+        RECT behind = {(LONG)L + 180, (LONG)T + 480, (LONG)L + 600, (LONG)T + 520};
+        Counters lc = g_counters;
+        Pump(500);
+        Check(notGray(behind) < 1 && ActiveTimers() == 0 && g_counters.commits == lc.commits,
+              "Quieto: la estela se apaga y no se pinta ni queda temporizador", "%.1f %%, %d temporizadores, %ld commits",
+              notGray(behind), ActiveTimers(), g_counters.commits - lc.commits);
+        g_app.SetPointer(false);
+        Pump(150);
+        grab();
+        uint32_t after = px((float)(tip.x - mr.left), (float)(tip.y - mr.top));
+        Check(!g_app.RawInputActive() && Near(after, kGray, 12) && g_app.CanvasCount() == 0,
+              "Al apagarlo no queda láser, ni lienzo, ni entrada en bruto", "%s", Hex(after));
+        MoveMouse(cursor0);
+        Pump(100);
+    }
+
     // ================================================================ Fase 3
     // Fondo gris en todo el monitor: la imagen ampliada solo enseña cosas conocidas.
     HWND full = MakeBackground(mr);

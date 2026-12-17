@@ -22,7 +22,7 @@ enum class S {
     HintZoom, HintFreeze, HintBoard, HintBoardStyle, HintGrid, HintClock, HintClockStop, HintNotes, HintViewer,
     HintSave, HintOpen, HintPng,
     BoardPage, SessionSaved, SessionSaveFailed, SessionOpened, SessionSkipped, SessionOpenFailed, PngSaved,
-    PngFailed, PrivateFailed, FileSession, FilePng, NotesTitle, NotesCue, ViewerTitle, ZoomFailed, MenuBackground,
+    PngFailed, PrivateFailed, FileSession, FilePng, NotesTitle, NotesCue, ViewerTitle, ZoomFailed, MenuBackground, MenuPointer,
     Count
 };
 

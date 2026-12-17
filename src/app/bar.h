@@ -12,7 +12,7 @@ enum class Cmd {
     Thinner, WidthPreview, Thicker, Temporal, Undo, Redo, Clear, Copy, More, Collapse, Expand,
     // menú «Más»: herramientas que no caben en la barra y opciones
     ToolExtra0, ToolExtra1, ToolExtra2, ToolExtra3, ToolExtra4, ToolExtra5, ToolExtra6, ToolExtra7, ToolExtra8,
-    MenuFocusRect, MenuTextMono, MenuTextBackground,
+    MenuPointer, MenuFocusRect, MenuTextMono, MenuTextBackground,
     MenuRounded, MenuHide, MenuHideBar, MenuSettings, MenuQuit,
     // filas con varios botones (fase 3)
     MenuZoom, MenuFreeze, MenuBoard, MenuBoardDark, MenuBoardLight, MenuBoardTranslucent, MenuBoardGrid,

@@ -334,3 +334,55 @@ El 2026-12-17 el usuario dio la fase 0 por buena sin repetir la lista de comprob
   - tras dibujar trazos grandes encima, el proceso se queda con unos 65 MB más, que no vuelven al borrar ni con `Trim`. No crecen con más trazos: es una reserva de la gráfica o de DirectComposition, no una fuga;
   - repintar por casillas de 512 px no lo cambió y se descartó;
   - en un uso normal (`entrada_real.ps1`), el reposo se queda en unos 53 MB.
+
+## Fase 5: entrega
+
+- **Versión 1.0.0:**
+  - en el recurso de versión, con `OriginalFilename`;
+  - icono del ejecutable para el Explorador. Lo genera `build.py` en `build\app.ico` con el mismo dibujo que el de la bandeja, en varios tamaños; el de 256 va en PNG;
+  - el manifiesto ya estaba bien: Per-Monitor v2, `asInvoker` y Windows 10.
+- **`build.py dist`:**
+  1. Compila y comprueba que el exe pesa menos de 2 MB.
+  2. Comprueba que solo importa bibliotecas de Windows, incluidas las de carga diferida. Las `api-ms-win-crt-*` son el runtime de C que trae Windows 10.
+  3. Lo copia a `dist\Pizarra.exe` y escribe `Pizarra.exe.sha256`.
+  4. Lo arranca desde una carpeta con espacios y acentos y lo cierra en orden con `WM_CLOSE`, el mismo camino que «Salir».
+- **Compilación reproducible.** `build.py` pone a cero la fecha de enlace de la cabecera PE: el enlazador de Zig no acepta `--no-insert-timestamp`. Así, el mismo código da la misma huella SHA-256, y quien compile puede compararla.
+- **Ventanas «siempre encima» de otros programas.**
+  - Una que se abre después de dibujar quedaba delante del lienzo, y podía tapar la censura. Ya lo decía la fase 0, pero solo se reordenaba al entrar en modo dibujo.
+  - Ahora, mientras hay lienzo, unos ganchos de eventos fuera de contexto (`SetWinEventHook`: primer plano, mostrar y reordenar, sin los de este proceso) piden una comprobación. Si hay una ventana visible *topmost* ajena por encima del lienzo y en su monitor, se reordena.
+  - Sin lienzo no hay ganchos: el reposo sigue sin nada activo.
+  - Probado en `entrada_real.ps1` con una ventana *topmost* de otro proceso que aparece sobre un trazo.
+- **El fallo intermitente de «Pizarra translúcida: la censura sigue tapando» venía de la prueba:**
+  - su ventana secreta, también *topmost*, se creaba después del lienzo y le quedaba delante;
+  - el detector, con su rectángulo nuevo, lo confirmó: la fuga era exactamente el secreto;
+  - la prueba ahora reordena como haría la app con una ventana ajena.
+- **Privacidad del registro.** `build.py test` y `entrada_real.ps1` comprueban que el registro no contiene los textos que escriben, pegan o enseñan las pruebas.
+
+### Objetivos del punto 7
+
+Medidos en este equipo: Windows 11, 1920×1200 a 60 Hz, gráfica Intel.
+
+| Objetivo | Resultado | Cómo |
+|---|---|---|
+| Arranque < 0,5 s | mediana 148 ms, el peor 154 ms (10 arranques) | `medidas.ps1`: línea «Lista en» del registro, desde la creación del proceso |
+| Exe < 2 MB | 756 KB | `medidas.ps1`, `build.py dist` |
+| Memoria en reposo < 60 MB | 44,5 MB al arrancar; 52,7 MB tras usarlo todo | `medidas.ps1`, `entrada_real.ps1` |
+| En reposo: 0 fotogramas, 0 temporizadores, CPU ~0 | 0 commits, 0 pintados, 0 temporizadores, 0 ms de CPU en 3 s | integración (sección 10), `medidas.ps1` |
+| Sin anotaciones, sin lienzo; lienzo solo donde se dibuja | 0 lienzos tras cada modo | integración |
+| Trazo fluido con 500 trazos | 61 pintados/s; p99 1,5 ms por pintado | integración (sección 32) |
+| Puntos intermedios del ratón y del lápiz | `GetPointerInfoHistory` | código; el lápiz real, sin probar |
+| Una sola instancia | la segunda se cierra y la primera sigue | `medidas.ps1` |
+| Pérdida del dispositivo gráfico | se reconstruye, sin fugas de la censura | integración (forzada) |
+| Si la app muere, no bloquea los clics | tras `taskkill /F` en modo dibujo, debajo del cursor ya no hay lienzo | `medidas.ps1` |
+| Sin red | no importa ni nombra bibliotecas de red, ni lleva direcciones; 0 conexiones TCP/UDP | `medidas.ps1` |
+| Registros sin textos | no están los textos de las pruebas | `build.py test`, `entrada_real.ps1` |
+| 2560×1600 | repintado completo en 20 ms fuera de pantalla | integración; no hay monitor así |
+
+**Sin poder medir aquí:**
+- dos gráficas (aquí solo hay una);
+- suspensión: al volver se comprueba la gráfica y, si se perdió, se reconstruye. Sin prueba automática;
+- bloqueo de sesión: no tiene código propio. Lo que se pierde (la captura, la gráfica) pasa por los mismos caminos que sí se prueban. Sin probar;
+- conectar y quitar monitores, y cambiar la resolución o el escalado: se rehacen los monitores tras `WM_DISPLAYCHANGE` y `WM_DPICHANGED`, agrupados. Sin prueba automática;
+- varios monitores, 4K y pantallas giradas;
+- lápiz real;
+- SmartScreen en otro equipo.

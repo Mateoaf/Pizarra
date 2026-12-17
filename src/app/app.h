@@ -12,14 +12,20 @@
 #include "core/settings.h"
 #include "core/shapes.h"
 #include "core/textedit.h"
+#include "core/view.h"
 
 class Canvas;
 class Bar;
 class Radial;
 class CropFrame;
+class Notes;
+class Viewer;
 bool g_deviceLostFlag();
 
-enum class HotkeyId { Draw = 1, Focus, Hide, Clear, Count };
+enum class HotkeyId { Draw = 1, Focus, Hide, Clear, Zoom, Board, Notes, Count };
+// Dónde se dibuja: la pantalla, la pizarra o la imagen congelada (zoom o congelar). Cada uno con su historial.
+enum class Space { Screen, Board, Frozen };
+enum class BoardStyle { Dark, Light, Translucent };
 extern const uint32_t kPalette[6];
 
 struct Options {
@@ -46,8 +52,19 @@ public:
     bool FocusRect() const { return focusRect_; }
     bool TextMono() const { return textMono_; }
     bool TextBackground() const { return textBackground_; }
-    bool CanUndo() const { return scene_.CanUndo(); }
-    bool CanRedo() const { return scene_.CanRedo(); }
+    bool CanUndo() const { return Sc().CanUndo(); }
+    bool CanRedo() const { return Sc().CanRedo(); }
+    Space CurrentSpace() const { return space_; }
+    bool Zooming() const { return space_ == Space::Frozen && zoomMode_; }
+    bool FrozenStill() const { return space_ == Space::Frozen && !zoomMode_; }
+    bool OnBoard() const { return space_ == Space::Board; }
+    int Page() const { return page_; }
+    int Pages() const { return pages_; }
+    BoardStyle GetBoardStyle() const { return boardStyle_; }
+    bool BoardGrid() const { return boardGrid_; }
+    bool CountdownOn() const { return clockSurface_ >= 0; }
+    bool NotesVisible() const;
+    bool ViewerVisible() const;
     bool BarCollapsed() const { return barCollapsed_; }
     std::wstring HotkeyText(HotkeyId id) const;
     bool BarPosFor(const wchar_t* device, POINT* p) const;
@@ -71,6 +88,30 @@ public:
     void ClearAll();
     void ConfirmClearCensors(bool remove);
     void CopyScreen(bool crop);
+    // present.cpp: zoom, congelar, pizarra, cuenta atrás, notas, vista del espectador y sesiones.
+    void ToggleZoom();
+    void ToggleFreeze();
+    void ToggleBoard();
+    void LeaveSpace();
+    void NextPage();
+    void PrevPage();
+    void SetBoardStyle(BoardStyle s);
+    void SetBoardGrid(bool on);
+    void StartCountdown(int seconds);
+    void StopCountdown();
+    void ToggleNotes();
+    void ToggleViewer();
+    void SaveSession();
+    void OpenSession();
+    void SavePng();
+    int CountdownMinutes() const { return countdownCustom_; }
+    void NotesClosed();
+    void ViewerClosed();
+    bool NotesRect(RECT* r) const;
+    // Las pruebas usan otro archivo: nunca tocan las notas del usuario.
+    std::wstring NotesPath() const { return notesPath_.empty() ? AppDataDir() + L"\\notas.txt" : notesPath_; }
+    void SetNotesPathForTest(const std::wstring& p) { notesPath_ = p; }
+    void SetNotesRect(const RECT& r);
     void ShowBar(bool show);
     void SetBarCollapsed(bool c);
     void SaveBarPos(HWND bar);
@@ -103,6 +144,16 @@ public:
     };
     const std::vector<Monitor>& Monitors() const { return monitors_; }
     const core::Scene& Scene() const { return scene_; }
+    const core::Scene& BoardScene() const { return board_; }
+    const core::Scene& FrozenScene() const { return frozen_; }
+    const core::ZoomView& View() const { return view_; }
+    bool ViewAnimating() const { return viewAnimating_; }
+    bool SaveSessionTo(const std::wstring& path);
+    bool OpenSessionFrom(const std::wstring& path, int* skipped = nullptr);
+    bool SavePngTo(const std::wstring& path);
+    Notes* GetNotes() const { return notes_.get(); }
+    Viewer* GetViewer() const { return viewer_.get(); }
+    int CountdownShown() const { return clockShown_; }
     Bar* GetBar() const { return bar_.get(); }
     Radial* GetRadial() const { return radial_.get(); }
     HWND MainWindow() const { return hwnd_; }
@@ -181,6 +232,33 @@ private:
     void ClipboardMessage(UINT m);
     float FocusDiameterPx(int surface) const;
     float FontPxFor(int surface) const;
+    // El espacio activo y su relación con el monitor.
+    core::Scene& Sc() { return space_ == Space::Board ? board_ : space_ == Space::Frozen ? frozen_ : scene_; }
+    const core::Scene& Sc() const { return space_ == Space::Board ? board_ : space_ == Space::Frozen ? frozen_ : scene_; }
+    int SceneSurface(Canvas* c) const;     // superficie de los trazos que se dibujan en ese lienzo
+    Canvas* SceneCanvas(int sceneSurface); // lienzo donde se ve una superficie del espacio activo
+    float SceneScale(Canvas* c) const;     // píxeles de escena por píxel de pantalla (1 / ampliación)
+    core::Pt ToScene(Canvas* c, core::Pt screen) const;
+    // present.cpp
+    bool EnterSpace(Space s, bool zoom);
+    void ExitSpace(bool animate);
+    void DropTemporalInk();            // la tinta temporal del espacio activo se va ya
+    void TrimGraphics();
+    void OnAnimTimer();
+    void FollowHistoryPage(const std::vector<core::Change>& ch);
+    bool ClockHit(Canvas* c, core::Pt screen) const;
+    HWND DialogOwner();
+    void ApplyBoardBackground(Canvas* c);
+    void ShowPage(int page);
+    void UpdateView(core::Pt cursor);
+    void OnViewTimer();
+    void RenderSpace();
+    void FollowZoom(Canvas* c, core::Pt screen);
+    void ZoomWheel(int delta);
+    void RenderClock();
+    void OnClockTimer();
+    bool CaptureMonitor(const RECT& r, std::vector<uint32_t>* px);
+    void PrepareCapture(bool start);
 
     HWND hwnd_ = nullptr;
     std::unique_ptr<Bar> bar_;
@@ -188,8 +266,32 @@ private:
     std::unique_ptr<CropFrame> cropFrame_;
     std::vector<Monitor> monitors_;
     std::vector<std::wstring> surfaceNames_;  // id de superficie = posición; no se reutilizan
-    core::Scene scene_;
+    core::Scene scene_, board_, frozen_;
     core::InkFade ink_;
+    // Espacio activo.
+    Space space_ = Space::Screen;
+    int spaceSurface_ = -1;         // monitor donde se ve
+    bool spaceLeavesDraw_ = false;  // abrirlo entró en modo dibujo: cerrarlo vuelve al ratón
+    bool zoomMode_ = false;
+    core::ZoomView view_;
+    core::Pt viewCursor_;
+    bool viewAnimating_ = false, viewDirty_ = false;
+    int dropSurface_ = -1;          // lienzo que aún enseña la salida animada del zoom
+    HMONITOR pngMonitor_ = nullptr;
+    double viewAt_ = 0;
+    // Pizarra.
+    int page_ = 0, pages_ = 1;
+    int boardW_ = 0, boardH_ = 0;   // monitor donde se dibujaron sus trazos
+    BoardStyle boardStyle_ = BoardStyle::Dark;
+    bool boardGrid_ = false;
+    // Cuenta atrás.
+    int clockSurface_ = -1, clockShown_ = -1, countdownCustom_ = 15;
+    double clockEnd_ = 0;
+    bool clockDone_ = false;
+    core::Box clockDrawn_;
+    std::unique_ptr<Notes> notes_;
+    std::wstring notesPath_;
+    std::unique_ptr<Viewer> viewer_;
     core::Settings settings_;
     std::wstring settingsPath_;
     std::string lastSettingsText_;
@@ -270,8 +372,14 @@ constexpr UINT WM_APP_SHOWBAR = WM_APP + 3;  // otra instancia pide mostrarse
 constexpr UINT WM_APP_WARN = WM_APP + 4;
 constexpr UINT WM_APP_LASER = WM_APP + 5;
 constexpr UINT WM_APP_FOCUS = WM_APP + 6;
+constexpr UINT WM_APP_VIEW = WM_APP + 7;
+constexpr UINT WM_APP_CLOSED = WM_APP + 8;  // wParam 1: notas, 2: vista del espectador
+
+// PNG de 32 bits a partir de píxeles BGRA de arriba abajo (tools.cpp).
+bool EncodePng(const uint32_t* px, int w, int h, std::vector<uint8_t>* out);
 
 constexpr UINT_PTR kTimerInk = 10, kTimerPoll = 11, kTimerDisplay = 12, kTimerRecover = 13, kTimerSmart = 14,
-                    kTimerLaser = 15, kTimerFocus = 16;
+                    kTimerLaser = 15, kTimerFocus = 16, kTimerView = 17, kTimerClock = 18, kTimerViewer = 19,
+                    kTimerNotes = 20, kTimerAnim = 21;
 // Ritmo de pintado del láser y del foco: un fotograma cada ~16 ms, solo mientras se mueven.
 constexpr double kFrameSeconds = 0.015;

@@ -58,18 +58,32 @@ void Gfx::Release() {
 
 bool Gfx::Lost() const { return d3d && d3d->GetDeviceRemovedReason() != S_OK; }
 
+void Gfx::Trim() {
+    if (!d3d) return;
+    if (d2dev) d2dev->ClearResources(0);  // la caché de Direct2D (texturas intermedias)
+    Com<ID3D11DeviceContext> ctx;
+    d3d->GetImmediateContext(ctx.put());
+    if (ctx) {
+        ctx->ClearState();
+        ctx->Flush();
+    }
+    Com<IDXGIDevice3> d3;
+    if (SUCCEEDED(d3d.as(d3))) d3->Trim();
+}
+
 void Gfx::Commit() {
     if (!dcomp) return;
     CheckDevice(dcomp->Commit(), "Commit");
     ++g_counters.commits;
 }
 
-bool Layer::Create(IDCompositionVisual2* parent, int w, int h, bool withEffect) {
+bool Layer::Create(IDCompositionVisual2* parent, int w, int h, bool withEffect, IDCompositionSurfaceFactory* factory) {
     w_ = w;
     h_ = h;
     IDCompositionDesktopDevice* dev = g_gfx.dcomp.get();
     HR(dev->CreateVisual(visual_.put()));
-    HR(dev->CreateVirtualSurface(w, h, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_ALPHA_MODE_PREMULTIPLIED, surf_.put()));
+    if (factory) HR(factory->CreateVirtualSurface(w, h, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_ALPHA_MODE_PREMULTIPLIED, surf_.put()));
+    else HR(dev->CreateVirtualSurface(w, h, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_ALPHA_MODE_PREMULTIPLIED, surf_.put()));
     HR(visual_->SetContent(surf_.get()));
     if (withEffect) {
         HR(dev->CreateEffectGroup(effect_.put()));
@@ -129,6 +143,20 @@ void Layer::AnimateOpacity(float from, double seconds) {
         return;
     }
     a->AddCubic(0, from, (float)(-from / seconds), 0, 0);
+    a->End(seconds, 0);
+    effect_->SetOpacity(a.get());
+}
+
+void Layer::Blink(double seconds) {
+    if (!effect_) return;
+    Com<IDCompositionAnimation> a;
+    if (seconds <= 0 || FAILED(g_gfx.dcomp->CreateAnimation(a.put()))) {
+        effect_->SetOpacity(0.f);
+        return;
+    }
+    // Tres destellos: encendida y apagada a saltos (segmentos constantes).
+    double step = seconds / 6;
+    for (int i = 0; i < 6; ++i) a->AddCubic(step * i, i % 2 ? 0.f : 1.f, 0, 0, 0);
     a->End(seconds, 0);
     effect_->SetOpacity(a.get());
 }

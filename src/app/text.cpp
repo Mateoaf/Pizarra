@@ -1,5 +1,7 @@
 #include "app/text.h"
 
+#include <cwchar>
+
 static bool g_es = true;
 
 // {español, inglés}. En los atajos, %ls se sustituye por la combinación configurada.
@@ -66,6 +68,54 @@ static constexpr Entry kText[] = {
     {S::Copied, L"Copiado al portapapeles", L"Copied to the clipboard"},
     {S::CopyFailed, L"No se ha podido copiar", L"Could not copy"},
     {S::CropHint, L"Arrastra para elegir el recorte que se copia (Esc cancela)", L"Drag to choose the area to copy (Esc cancels)"},
+    {S::MenuZoom, L"Zoom", L"Zoom"},
+    {S::MenuFreeze, L"Congelar", L"Freeze"},
+    {S::MenuBoard, L"Pizarra", L"Whiteboard"},
+    {S::MenuBoardDark, L"Oscura", L"Dark"},
+    {S::MenuBoardLight, L"Clara", L"Light"},
+    {S::MenuBoardTranslucent, L"Translúcida", L"Translucent"},
+    {S::MenuBoardGrid, L"Cuadrícula", L"Grid"},
+    {S::MenuClock, L"Cuenta atrás", L"Countdown"},
+    {S::MenuClockStop, L"Parar", L"Stop"},
+    {S::MenuNotes, L"Notas privadas", L"Private notes"},
+    {S::MenuViewer, L"Vista a 720p", L"720p view"},
+    {S::MenuSave, L"Guardar sesión", L"Save session"},
+    {S::MenuOpen, L"Abrir", L"Open"},
+    {S::MenuPng, L"PNG", L"PNG"},
+    {S::HintZoom, L"Zoom congelado (%ls). Rueda: ampliar · Ctrl+rueda: grosor · Esc: salir",
+     L"Frozen zoom (%ls). Wheel: zoom · Ctrl+wheel: width · Esc: exit"},
+    {S::HintFreeze, L"Congela la imagen para dibujar encima (P). Esc: soltar", L"Freeze the image to draw on it (P). Esc: release"},
+    {S::HintBoard, L"Pizarra con páginas (%ls). AvPág y RePág: cambiar de página",
+     L"Whiteboard with pages (%ls). PgDn and PgUp: change page"},
+    {S::HintBoardStyle, L"Fondo de la pizarra", L"Whiteboard background"},
+    {S::HintGrid, L"Cuadrícula en la pizarra", L"Grid on the whiteboard"},
+    {S::HintClock, L"Cuenta atrás en minutos; la ve quien mira. Esc o un clic encima: parar",
+     L"Countdown in minutes; viewers see it. Esc or a click on it: stop"},
+    {S::HintClockStop, L"Parar la cuenta atrás", L"Stop the countdown"},
+    {S::HintNotes, L"Notas que solo ves tú (%ls)", L"Notes only you can see (%ls)"},
+    {S::HintViewer, L"Lo que se ve a 720p, en una ventana privada", L"What viewers see at 720p, in a private window"},
+    {S::HintSave, L"Guardar las anotaciones y la pizarra (Ctrl+S)", L"Save the annotations and the whiteboard (Ctrl+S)"},
+    {S::HintOpen, L"Abrir una sesión guardada (Ctrl+O)", L"Open a saved session (Ctrl+O)"},
+    {S::HintPng, L"Guardar la pantalla como imagen (Ctrl+Mayús+S)", L"Save the screen as an image (Ctrl+Shift+S)"},
+    {S::BoardPage, L"Pizarra · página %ls", L"Whiteboard · page %ls"},
+    {S::SessionSaved, L"Sesión guardada", L"Session saved"},
+    {S::SessionSaveFailed, L"No se ha podido guardar", L"Could not save"},
+    {S::SessionOpened, L"Sesión abierta", L"Session opened"},
+    {S::SessionSkipped, L"Sesión abierta; %ls trazos dañados no se han podido leer",
+     L"Session opened; %ls damaged strokes could not be read"},
+    {S::SessionOpenFailed, L"No se ha podido abrir: no es una sesión de Pizarra válida",
+     L"Could not open: not a valid Pizarra session"},
+    {S::PngSaved, L"Imagen guardada", L"Image saved"},
+    {S::PngFailed, L"No se ha podido guardar la imagen", L"Could not save the image"},
+    {S::PrivateFailed, L"Windows no ha permitido ocultar esta ventana de la captura: no se abre para que nadie la vea.",
+     L"Windows did not allow hiding this window from capture: it stays closed so nobody sees it."},
+    {S::FileSession, L"Sesión de Pizarra", L"Pizarra session"},
+    {S::FilePng, L"Imagen PNG", L"PNG image"},
+    {S::NotesTitle, L"Notas privadas: solo las ves tú", L"Private notes: only you see them"},
+    {S::NotesCue, L"Escribe aquí. Esc o %ls: dejar de escribir.", L"Type here. Esc or %ls: stop typing."},
+    {S::ViewerTitle, L"Vista a 720p · monitor %ls · clic: otro monitor", L"720p view · monitor %ls · click: next monitor"},
+    {S::ZoomFailed, L"No se ha podido capturar la pantalla", L"Could not capture the screen"},
+    {S::MenuBackground, L"Fondo", L"Background"},
 };
 
 // Cada texto en la posición de su identificador: un error de orden no compila.
@@ -77,4 +127,10 @@ static constexpr bool InOrder() {
 static_assert(InOrder(), "la tabla de textos no sigue el orden de S");
 
 void SetLanguage(bool spanish) { g_es = spanish; }
+
+std::wstring Fmt(S id, const std::wstring& arg) {
+    wchar_t b[1024];
+    swprintf(b, 1024, Tx(id), arg.c_str());
+    return b;
+}
 const wchar_t* Tx(S id) { return g_es ? kText[(int)id].es : kText[(int)id].en; }

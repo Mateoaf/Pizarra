@@ -22,6 +22,7 @@ struct Gfx {
     void Release();
     bool Lost() const;  // el dispositivo se ha perdido (controlador reiniciado, suspensión...)
     void Commit();
+    void Trim();  // devuelve la memoria temporal del controlador (tras soltar la imagen congelada)
 };
 extern Gfx g_gfx;
 
@@ -32,14 +33,19 @@ extern bool g_deviceLost;
 // Capa: visual con una superficie virtual (solo ocupa memoria donde se ha dibujado).
 class Layer {
 public:
-    bool Create(IDCompositionVisual2* parent, int w, int h, bool withEffect);
+    // factory: de dónde sale la memoria (por defecto, la del dispositivo, que DirectComposition no devuelve).
+    bool Create(IDCompositionVisual2* parent, int w, int h, bool withEffect, IDCompositionSurfaceFactory* factory = nullptr);
     void Release();
+    void RemoveFrom(IDCompositionVisual2* parent) {
+        if (visual_ && parent) parent->RemoveVisual(visual_.get());
+    }
     // Empieza a pintar el rectángulo r (en coordenadas de la capa): lo limpia y recorta.
     ID2D1DeviceContext* Begin(RECT r);
     void End();
     void Trim();  // lo descarta todo
     void SetOpacity(float o);
     void AnimateOpacity(float from, double seconds);  // baja de `from` a 0
+    void Blink(double seconds);                       // parpadea y se queda apagada
     int Width() const { return w_; }
     int Height() const { return h_; }
 

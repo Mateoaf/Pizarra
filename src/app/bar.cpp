@@ -14,12 +14,6 @@ using D2D1::RectF;
 
 namespace {
 
-std::wstring Fmt(S id, const std::wstring& arg) {
-    wchar_t b[512];
-    swprintf(b, 512, Tx(id), arg.c_str());
-    return b;
-}
-
 D2D1_SIZE_F MeasureText(const std::wstring& s, float maxWidth, float size) {
     Com<IDWriteTextLayout> lay;
     IDWriteTextFormat* f = ui::Font(size);
@@ -278,14 +272,30 @@ LRESULT Toast::Proc(UINT m, WPARAM w, LPARAM l) {
 // ---------------------------------------------------------------- menú «Más»
 
 namespace {
+// Fila del menú: una opción, o varios botones en línea (con una etiqueta delante si hace falta).
 struct MenuRow {
     Cmd cmd;
     bool sepBefore;
+    S label = S::Count;  // S::Count: sin etiqueta
+    Cmd segs[5] = {};
+    int nsegs = 0;
 };
-const MenuRow kRows[] = {{Cmd::MenuFocusRect, true},  {Cmd::MenuTextMono, false}, {Cmd::MenuTextBackground, false},
-                         {Cmd::MenuRounded, false},   {Cmd::MenuHide, true},      {Cmd::MenuHideBar, false},
-                         {Cmd::MenuSettings, true},   {Cmd::MenuQuit, false}};
-constexpr float kRowH = 32, kMenuW = 330, kPad = 6, kSep = 9;
+const MenuRow kRows[] = {
+    {Cmd::MenuFocusRect, true},
+    {Cmd::MenuTextMono, false},
+    {Cmd::MenuTextBackground, false},
+    {Cmd::MenuRounded, false},
+    {Cmd::None, true, S::Count, {Cmd::MenuZoom, Cmd::MenuFreeze, Cmd::MenuBoard}, 3},
+    {Cmd::None, false, S::MenuBackground, {Cmd::MenuBoardDark, Cmd::MenuBoardLight, Cmd::MenuBoardTranslucent, Cmd::MenuBoardGrid}, 4},
+    {Cmd::None, false, S::MenuClock, {Cmd::MenuClock1, Cmd::MenuClock3, Cmd::MenuClock5, Cmd::MenuClock10, Cmd::MenuClockCustom}, 5},
+    {Cmd::None, false, S::Count, {Cmd::MenuNotes, Cmd::MenuViewer}, 2},
+    {Cmd::None, false, S::Count, {Cmd::MenuSave, Cmd::MenuOpen, Cmd::MenuPng}, 3},
+    {Cmd::MenuHide, true},
+    {Cmd::MenuHideBar, false},
+    {Cmd::MenuSettings, true},
+    {Cmd::MenuQuit, false},
+};
+constexpr float kRowH = 32, kMenuW = 390, kPad = 6, kSep = 9, kFootH = 46, kLabelW = 92;
 // Rejilla de herramientas arriba: una fila de iconos y debajo el nombre de la que está bajo el ratón.
 constexpr float kCell = 34, kGridTop = 8, kGridLabel = 24;
 constexpr float kGridH = kGridTop + kCell + kGridLabel;
@@ -304,7 +314,87 @@ float RowTop(int i) {
     return y;
 }
 
-float MenuHeight() { return RowTop((int)std::size(kRows) - 1) + kRowH + kPad; }
+float MenuHeight() { return RowTop((int)std::size(kRows) - 1) + kRowH + kSep + kFootH; }
+
+// La fila de la cuenta atrás cambia a un solo botón «Parar» mientras corre.
+int Segments(const MenuRow& r, const Cmd** segs) {
+    static const Cmd stop[1] = {Cmd::MenuClockStop};
+    if (r.nsegs == 5 && r.segs[0] == Cmd::MenuClock1 && g_app.CountdownOn()) {
+        *segs = stop;
+        return 1;
+    }
+    *segs = r.segs;
+    return r.nsegs;
+}
+
+D2D1_RECT_F SegRect(const MenuRow& r, int i, int n, float top) {
+    float left = kPad + 4 + (r.label != S::Count ? kLabelW : 0), right = kMenuW - kPad - 4, gap = 4;
+    float w = (right - left - gap * (n - 1)) / n;
+    return RectF(left + i * (w + gap), top + 3, left + i * (w + gap) + w, top + kRowH - 3);
+}
+
+std::wstring SegLabel(Cmd c) {
+    switch (c) {
+    case Cmd::MenuZoom: return Tx(S::MenuZoom);
+    case Cmd::MenuFreeze: return Tx(S::MenuFreeze);
+    case Cmd::MenuBoard: return Tx(S::MenuBoard);
+    case Cmd::MenuBoardDark: return Tx(S::MenuBoardDark);
+    case Cmd::MenuBoardLight: return Tx(S::MenuBoardLight);
+    case Cmd::MenuBoardTranslucent: return Tx(S::MenuBoardTranslucent);
+    case Cmd::MenuBoardGrid: return Tx(S::MenuBoardGrid);
+    case Cmd::MenuClock1: return L"1";
+    case Cmd::MenuClock3: return L"3";
+    case Cmd::MenuClock5: return L"5";
+    case Cmd::MenuClock10: return L"10";
+    case Cmd::MenuClockCustom: return std::to_wstring(g_app.CountdownMinutes());
+    case Cmd::MenuClockStop: return Tx(S::MenuClockStop);
+    case Cmd::MenuNotes: return Tx(S::MenuNotes);
+    case Cmd::MenuViewer: return Tx(S::MenuViewer);
+    case Cmd::MenuSave: return Tx(S::MenuSave);
+    case Cmd::MenuOpen: return Tx(S::MenuOpen);
+    case Cmd::MenuPng: return Tx(S::MenuPng);
+    default: return L"";
+    }
+}
+
+bool SegActive(Cmd c) {
+    switch (c) {
+    case Cmd::MenuZoom: return g_app.Zooming();
+    case Cmd::MenuFreeze: return g_app.FrozenStill();
+    case Cmd::MenuBoard: return g_app.OnBoard();
+    case Cmd::MenuBoardDark: return g_app.GetBoardStyle() == BoardStyle::Dark;
+    case Cmd::MenuBoardLight: return g_app.GetBoardStyle() == BoardStyle::Light;
+    case Cmd::MenuBoardTranslucent: return g_app.GetBoardStyle() == BoardStyle::Translucent;
+    case Cmd::MenuBoardGrid: return g_app.BoardGrid();
+    case Cmd::MenuNotes: return g_app.NotesVisible();
+    case Cmd::MenuViewer: return g_app.ViewerVisible();
+    default: return false;
+    }
+}
+
+std::wstring Hint(Cmd c) {
+    switch (c) {
+    case Cmd::MenuZoom: return Fmt(S::HintZoom, g_app.HotkeyText(HotkeyId::Zoom));
+    case Cmd::MenuFreeze: return Tx(S::HintFreeze);
+    case Cmd::MenuBoard: return Fmt(S::HintBoard, g_app.HotkeyText(HotkeyId::Board));
+    case Cmd::MenuBoardDark:
+    case Cmd::MenuBoardLight:
+    case Cmd::MenuBoardTranslucent: return Tx(S::HintBoardStyle);
+    case Cmd::MenuBoardGrid: return Tx(S::HintGrid);
+    case Cmd::MenuClock1:
+    case Cmd::MenuClock3:
+    case Cmd::MenuClock5:
+    case Cmd::MenuClock10:
+    case Cmd::MenuClockCustom: return Tx(S::HintClock);
+    case Cmd::MenuClockStop: return Tx(S::HintClockStop);
+    case Cmd::MenuNotes: return Fmt(S::HintNotes, g_app.HotkeyText(HotkeyId::Notes));
+    case Cmd::MenuViewer: return Tx(S::HintViewer);
+    case Cmd::MenuSave: return Tx(S::HintSave);
+    case Cmd::MenuOpen: return Tx(S::HintOpen);
+    case Cmd::MenuPng: return Tx(S::HintPng);
+    default: return L"";
+    }
+}
 }  // namespace
 
 void Menu::Open(RECT anchor, float scale) {
@@ -323,9 +413,38 @@ Cmd Menu::HitTest(LPARAM l) const {
         D2D1_RECT_F r = CellRect(i);
         if (x >= r.left - 1 && x < r.right + 1 && y >= r.top && y < r.bottom) return (Cmd)((int)Cmd::ToolExtra0 + i);
     }
-    for (int i = 0; i < (int)std::size(kRows); ++i)
-        if (y >= RowTop(i) && y < RowTop(i) + kRowH) return kRows[i].cmd;
+    for (int i = 0; i < (int)std::size(kRows); ++i) {
+        float top = RowTop(i);
+        if (y < top || y >= top + kRowH) continue;
+        if (!kRows[i].nsegs) return kRows[i].cmd;
+        const Cmd* segs;
+        int n = Segments(kRows[i], &segs);
+        for (int k = 0; k < n; ++k) {
+            D2D1_RECT_F r = SegRect(kRows[i], k, n, top);
+            if (x >= r.left - 2 && x < r.right + 2) return segs[k];
+        }
+        return Cmd::None;
+    }
     return Cmd::None;
+}
+
+POINT Menu::ItemCenter(Cmd c) const {
+    RECT wr{};
+    GetWindowRect(hwnd_, &wr);
+    float s = Scale();
+    for (int i = 0; i < (int)std::size(kRows); ++i) {
+        float top = RowTop(i);
+        if (kRows[i].cmd == c && !kRows[i].nsegs)
+            return {wr.left + (LONG)(kMenuW / 2 * s), wr.top + (LONG)((top + kRowH / 2) * s)};
+        const Cmd* segs;
+        int n = Segments(kRows[i], &segs);
+        for (int k = 0; k < n; ++k)
+            if (segs[k] == c) {
+                D2D1_RECT_F r = SegRect(kRows[i], k, n, top);
+                return {wr.left + (LONG)((r.left + r.right) / 2 * s), wr.top + (LONG)((r.top + r.bottom) / 2 * s)};
+            }
+    }
+    return {wr.left, wr.top};
 }
 
 void Menu::Paint(ID2D1DeviceContext* dc, float w, float h) {
@@ -350,17 +469,31 @@ void Menu::Paint(ID2D1DeviceContext* dc, float w, float h) {
     }
     for (int i = 0; i < (int)std::size(kRows); ++i) {
         float top = RowTop(i);
-        if (kRows[i].sepBefore)
-            dc->DrawLine({10, top - kSep / 2}, {w - 10, top - kSep / 2}, ui::Brush(dc, ui::kLine), 1);
+        const MenuRow& row = kRows[i];
+        if (row.sepBefore) dc->DrawLine({10, top - kSep / 2}, {w - 10, top - kSep / 2}, ui::Brush(dc, ui::kLine), 1);
+        if (row.nsegs) {
+            if (row.label != S::Count)
+                ui::Text(dc, Tx(row.label), RectF(kPad + 10, top, kPad + kLabelW, top + kRowH), 13.f, ui::kMuted);
+            const Cmd* segs;
+            int n = Segments(row, &segs);
+            for (int k = 0; k < n; ++k) {
+                D2D1_RECT_F r = SegRect(row, k, n, top);
+                bool active = SegActive(segs[k]);
+                uint32_t fill = active ? ui::kAccent : hover_ == segs[k] ? ui::kBgHover : 0x18FFFFFF;
+                dc->FillRoundedRectangle(D2D1::RoundedRect(r, 5, 5), ui::Brush(dc, fill));
+                ui::Text(dc, SegLabel(segs[k]).c_str(), r, 12.5f, ui::kText, false, true);
+            }
+            continue;
+        }
         D2D1_RECT_F r = RectF(kPad, top, w - kPad, top + kRowH);
-        if (hover_ == kRows[i].cmd) dc->FillRoundedRectangle(D2D1::RoundedRect(r, 5, 5), ui::Brush(dc, ui::kBgHover));
-        Cmd rc = kRows[i].cmd;
+        if (hover_ == row.cmd) dc->FillRoundedRectangle(D2D1::RoundedRect(r, 5, 5), ui::Brush(dc, ui::kBgHover));
+        Cmd rc = row.cmd;
         bool checked = (rc == Cmd::MenuRounded && g_app.Rounded()) || (rc == Cmd::MenuHide && g_app.Hidden()) ||
                        (rc == Cmd::MenuFocusRect && g_app.FocusRect()) || (rc == Cmd::MenuTextMono && g_app.TextMono()) ||
                        (rc == Cmd::MenuTextBackground && g_app.TextBackground());
         if (checked) Poly(dc, {{r.left + 10, top + 16}, {r.left + 14, top + 20}, {r.left + 22, top + 11}}, ui::kText, 2);
         std::wstring label;
-        switch (kRows[i].cmd) {
+        switch (rc) {
         case Cmd::MenuFocusRect: label = Tx(S::MenuFocusRect); break;
         case Cmd::MenuTextMono: label = Tx(S::MenuTextMono); break;
         case Cmd::MenuTextBackground: label = Tx(S::MenuTextBackground); break;
@@ -372,6 +505,11 @@ void Menu::Paint(ID2D1DeviceContext* dc, float w, float h) {
         }
         ui::Text(dc, label.c_str(), RectF(r.left + 32, top, r.right - 8, top + kRowH), 13.5f, ui::kText);
     }
+    // Pie: qué hace lo que está bajo el ratón, con su atajo.
+    float foot = h - kFootH;
+    dc->DrawLine({10, foot - kSep / 2 + 4}, {w - 10, foot - kSep / 2 + 4}, ui::Brush(dc, ui::kLine), 1);
+    std::wstring hint = Hint(hover_);
+    if (!hint.empty()) ui::Text(dc, hint.c_str(), RectF(kPad + 6, foot, w - kPad - 6, h - 4), 11.5f, ui::kMuted);
 }
 
 LRESULT Menu::Proc(UINT m, WPARAM w, LPARAM l) {
@@ -406,6 +544,10 @@ LRESULT Menu::Proc(UINT m, WPARAM w, LPARAM l) {
         case Cmd::MenuTextMono: g_app.SetTextMono(!g_app.TextMono()); Invalidate(); return 0;
         case Cmd::MenuTextBackground: g_app.SetTextBackground(!g_app.TextBackground()); Invalidate(); return 0;
         case Cmd::MenuRounded: g_app.SetRounded(!g_app.Rounded()); Invalidate(); return 0;
+        case Cmd::MenuBoardDark: g_app.SetBoardStyle(BoardStyle::Dark); Invalidate(); return 0;
+        case Cmd::MenuBoardLight: g_app.SetBoardStyle(BoardStyle::Light); Invalidate(); return 0;
+        case Cmd::MenuBoardTranslucent: g_app.SetBoardStyle(BoardStyle::Translucent); Invalidate(); return 0;
+        case Cmd::MenuBoardGrid: g_app.SetBoardGrid(!g_app.BoardGrid()); Invalidate(); return 0;
         default: break;
         }
         Close();
@@ -414,6 +556,20 @@ LRESULT Menu::Proc(UINT m, WPARAM w, LPARAM l) {
         case Cmd::MenuHideBar: g_app.ShowBar(false); break;
         case Cmd::MenuSettings: g_app.OpenSettingsFile(); break;
         case Cmd::MenuQuit: g_app.Quit(); break;
+        case Cmd::MenuZoom: g_app.ToggleZoom(); break;
+        case Cmd::MenuFreeze: g_app.ToggleFreeze(); break;
+        case Cmd::MenuBoard: g_app.ToggleBoard(); break;
+        case Cmd::MenuClock1: g_app.StartCountdown(60); break;
+        case Cmd::MenuClock3: g_app.StartCountdown(180); break;
+        case Cmd::MenuClock5: g_app.StartCountdown(300); break;
+        case Cmd::MenuClock10: g_app.StartCountdown(600); break;
+        case Cmd::MenuClockCustom: g_app.StartCountdown(g_app.CountdownMinutes() * 60); break;
+        case Cmd::MenuClockStop: g_app.StopCountdown(); break;
+        case Cmd::MenuNotes: g_app.ToggleNotes(); break;
+        case Cmd::MenuViewer: g_app.ToggleViewer(); break;
+        case Cmd::MenuSave: g_app.SaveSession(); break;
+        case Cmd::MenuOpen: g_app.OpenSession(); break;
+        case Cmd::MenuPng: g_app.SavePng(); break;
         default: break;
         }
         return 0;

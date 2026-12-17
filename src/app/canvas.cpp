@@ -48,12 +48,15 @@ bool Canvas::Create(int surface, RECT rc, bool annotationsHidden) {
     HR(dev->CreateEffectGroup(annotEffect_.put()));
     HR(annot_->SetEffect(annotEffect_.get()));
     HR(root_->AddVisual(annot_.get(), FALSE, nullptr));
-    if (!fixed_.Create(annot_.get(), w, h, false) || !temporal_.Create(annot_.get(), w, h, true) ||
-        !live_.Create(annot_.get(), w, h, false) || !censor_.Create(root_.get(), w, h, false))
+    if (!screen_.fixed.Create(annot_.get(), w, h, false) || !screen_.temporal.Create(annot_.get(), w, h, true) ||
+        !screen_.censor.Create(root_.get(), w, h, false))
         return false;
+    HR(dev->CreateVisual(spaceRoot_.put()));  // vacío hasta que se abre un espacio
+    HR(root_->AddVisual(spaceRoot_.get(), FALSE, nullptr));
+    if (!live_.Create(root_.get(), w, h, false)) return false;
     HR(dev->CreateVisual(focusRoot_.put()));
     HR(root_->AddVisual(focusRoot_.get(), FALSE, nullptr));
-    if (!laser_.Create(root_.get(), w, h, false)) return false;
+    if (!laser_.Create(root_.get(), w, h, false) || !clock_.Create(root_.get(), w, h, true)) return false;
     SetAnnotationsHidden(annotationsHidden);
     ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
     Raise();
@@ -61,11 +64,14 @@ bool Canvas::Create(int surface, RECT rc, bool annotationsHidden) {
 }
 
 void Canvas::Destroy() {
-    fixed_.Release();
-    temporal_.Release();
+    LeaveSpace();
+    screen_.fixed.Release();
+    screen_.temporal.Release();
+    screen_.censor.Release();
     live_.Release();
-    censor_.Release();
     laser_.Release();
+    clock_.Release();
+    spaceRoot_.reset();
     for (auto& r : focusRect_) r.reset();
     focusHole_.reset();
     focusHoleSurf_.reset();
@@ -92,16 +98,39 @@ void Canvas::SetDrawMode(bool draw) {
 }
 
 void Canvas::SetAnnotationsHidden(bool hidden) {
-    if (annotEffect_) annotEffect_->SetOpacity(hidden ? 0.f : 1.f);
+    hidden_ = hidden;
+    UpdateAnnotOpacity();
+}
+
+void Canvas::UpdateAnnotOpacity() {
+    // En la pizarra no se ven las anotaciones de la pantalla (las suyas sí, salvo al ocultar).
+    if (annotEffect_) annotEffect_->SetOpacity(hidden_ || boardOn_ ? 0.f : 1.f);
+    if (spaceAnnotEffect_) spaceAnnotEffect_->SetOpacity(hidden_ ? 0.f : 1.f);
 }
 
 void Canvas::Raise() { SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); }
 
+Layer& Canvas::Pick(LayerId id) {
+    LayerSet& set = Active();
+    return id == LayerId::Censor ? set.censor : id == LayerId::Temporal ? set.temporal : set.fixed;
+}
+
+RECT Canvas::ScreenRect(Box b) const { return ToRect(inSpace_ ? core::Inflate(view_.BoxToScreen(b), 1) : b); }
+
+void Canvas::ApplyView(ID2D1DeviceContext* dc) const {
+    if (!inSpace_) return;
+    D2D1_MATRIX_3X2_F t;
+    dc->GetTransform(&t);
+    dc->SetTransform(D2D1::Matrix3x2F::Translation(-view_.offset.x, -view_.offset.y) *
+                     D2D1::Matrix3x2F::Scale(view_.zoom, view_.zoom) * t);
+}
+
 void Canvas::Redraw(LayerId id, Box box, const core::Scene& scene) {
-    Layer& layer = id == LayerId::Censor ? censor_ : id == LayerId::Temporal ? temporal_ : fixed_;
+    Layer& layer = Pick(id);
+    int match = inSpace_ ? spaceMatch_ : surface_;
     bool any = false;
     for (const core::Stroke& s : scene.Strokes())
-        if (s.surface == surface_ && core::LayerOf(s) == id) {
+        if (s.surface == match && core::LayerOf(s) == id) {
             any = true;
             break;
         }
@@ -109,39 +138,43 @@ void Canvas::Redraw(LayerId id, Box box, const core::Scene& scene) {
         layer.Trim();
         return;
     }
-    ID2D1DeviceContext* dc = layer.Begin(ToRect(box));
+    ID2D1DeviceContext* dc = layer.Begin(ScreenRect(box));
     if (!dc) return;
+    ApplyView(dc);
     for (const core::Stroke& s : scene.Strokes())
-        if (s.surface == surface_ && core::LayerOf(s) == id && core::Intersects(core::StrokeBounds(s), box))
+        if (s.surface == match && core::LayerOf(s) == id && core::Intersects(core::StrokeBounds(s), box))
             DrawStroke(dc, s);
     layer.End();
 }
 
 void Canvas::RedrawAll(const core::Scene& scene) {
     Box boxes[3];
+    int match = inSpace_ ? spaceMatch_ : surface_;
     for (const core::Stroke& s : scene.Strokes())
-        if (s.surface == surface_) {
+        if (s.surface == match) {
             Box& b = boxes[(int)core::LayerOf(s)];
             b = core::Union(b, core::StrokeBounds(s));
         }
-    fixed_.Trim();
-    temporal_.Trim();
-    censor_.Trim();
+    LayerSet& set = Active();
+    set.fixed.Trim();
+    set.temporal.Trim();
+    set.censor.Trim();
     for (int i = 0; i < 3; ++i)
         if (!boxes[i].Empty()) Redraw((LayerId)i, boxes[i], scene);
 }
 
 void Canvas::DrawLive(Box dirty, const PaintFn& paint) {
-    ID2D1DeviceContext* dc = live_.Begin(ToRect(dirty));
+    ID2D1DeviceContext* dc = live_.Begin(ScreenRect(dirty));
     if (!dc) return;
+    ApplyView(dc);
     paint(dc);
     live_.End();
 }
 
 void Canvas::ClearLive() { live_.Trim(); }
-void Canvas::ClearTemporal() { temporal_.Trim(); }
-void Canvas::FadeTemporal(float from, double seconds) { temporal_.AnimateOpacity(from, seconds); }
-void Canvas::ResetTemporalOpacity() { temporal_.SetOpacity(1.f); }
+void Canvas::ClearTemporal() { Active().temporal.Trim(); }
+void Canvas::FadeTemporal(float from, double seconds) { Active().temporal.AnimateOpacity(from, seconds); }
+void Canvas::ResetTemporalOpacity() { Active().temporal.SetOpacity(1.f); }
 
 void Canvas::DrawLaser(Box dirty, const PaintFn& paint) {
     ID2D1DeviceContext* dc = laser_.Begin(ToRect(dirty));
@@ -151,6 +184,252 @@ void Canvas::DrawLaser(Box dirty, const PaintFn& paint) {
 }
 
 void Canvas::ClearLaser() { laser_.Trim(); }
+
+// ---------------------------------------------------------------- cuenta atrás
+
+void Canvas::DrawClock(Box dirty, const PaintFn& paint) {
+    clock_.SetOpacity(1.f);
+    ID2D1DeviceContext* dc = clock_.Begin(ToRect(dirty));
+    if (!dc) return;
+    paint(dc);
+    clock_.End();
+}
+
+void Canvas::ClearClock() {
+    clock_.Trim();
+    clock_.SetOpacity(1.f);
+}
+
+void Canvas::BlinkClock(double seconds) { clock_.Blink(seconds); }
+
+void Canvas::SetClockVisible(bool on) { clock_.SetOpacity(on ? 1.f : 0.f); }
+
+// ---------------------------------------------------------------- espacio: pizarra e imagen congelada
+
+bool Canvas::EnterSpace(int match) {
+    if (inSpace_) LeaveSpace();
+    else DropBackdrop();  // quedaba la salida animada de un zoom
+    IDCompositionDesktopDevice* dev = g_gfx.dcomp.get();
+    int w = Width(), h = Height();
+    if (!spaceFactory_) HR(dev->CreateSurfaceFactory(g_gfx.d2dev.get(), spaceFactory_.put()));
+    HR(dev->CreateVisual(backdrop_.put()));
+    HR(spaceRoot_->AddVisual(backdrop_.get(), FALSE, nullptr));
+    HR(dev->CreateVisual(spaceAnnot_.put()));
+    HR(dev->CreateEffectGroup(spaceAnnotEffect_.put()));
+    HR(spaceAnnot_->SetEffect(spaceAnnotEffect_.get()));
+    HR(spaceRoot_->AddVisual(spaceAnnot_.get(), FALSE, nullptr));
+    IDCompositionSurfaceFactory* f = spaceFactory_.get();
+    if (!space_.fixed.Create(spaceAnnot_.get(), w, h, false, f) || !space_.temporal.Create(spaceAnnot_.get(), w, h, true, f) ||
+        !space_.censor.Create(spaceRoot_.get(), w, h, false, f))
+        return false;
+    inSpace_ = true;
+    spaceMatch_ = match;
+    view_ = {};
+    UpdateAnnotOpacity();
+    return true;
+}
+
+void Canvas::ClearBackdrop() {
+    if (backdrop_) backdrop_->RemoveAllVisuals();
+    backdropVisuals_.clear();
+    bgDot_.reset();
+    gridDot_.reset();
+    imageCensor_.Release();
+    imageVisual_.reset();
+    imageTransform_.reset();
+    imageScale_.reset();
+    imageMove_.reset();
+    imageRoot_.reset();
+    imageSurf_.reset();  // la imagen congelada se libera aquí
+    boardOn_ = false;
+}
+
+void Canvas::LeaveSpace(bool keepImage) {
+    if (!spaceRoot_) return;
+    if (spaceAnnot_) spaceRoot_->RemoveVisual(spaceAnnot_.get());
+    space_.censor.RemoveFrom(spaceRoot_.get());
+    space_.fixed.Release();
+    space_.temporal.Release();
+    space_.censor.Release();
+    spaceAnnot_.reset();
+    spaceAnnotEffect_.reset();
+    inSpace_ = false;
+    view_ = {};
+    if (!keepImage) DropBackdrop();
+    UpdateAnnotOpacity();
+}
+
+void Canvas::DropBackdrop() {
+    if (!spaceRoot_ || inSpace_) return;
+    ClearBackdrop();
+    spaceRoot_->RemoveAllVisuals();
+    backdrop_.reset();
+    spaceFactory_.reset();  // con ella se va la memoria de la imagen y de lo dibujado en el espacio
+    UpdateAnnotOpacity();
+}
+
+static bool FillDot(IDCompositionSurface* s, uint32_t argb) {
+    ID2D1DeviceContext* dc = nullptr;
+    POINT off{};
+    if (!CheckDevice(s->BeginDraw(nullptr, __uuidof(ID2D1DeviceContext), (void**)&dc, &off), "Punto BeginDraw")) return false;
+    // Color sin premultiplicar: Clear ya lo premultiplica para la superficie.
+    dc->Clear(D2D1::ColorF(((argb >> 16) & 255) / 255.f, ((argb >> 8) & 255) / 255.f, (argb & 255) / 255.f,
+                           ((argb >> 24) & 255) / 255.f));
+    dc->Release();
+    return CheckDevice(s->EndDraw(), "Punto EndDraw");
+}
+
+bool Canvas::SetBoard(uint32_t background, uint32_t gridColor, float gridStep, float gridWidth) {
+    if (!inSpace_) return false;
+    ClearBackdrop();
+    IDCompositionDesktopDevice* dev = g_gfx.dcomp.get();
+    int w = Width(), h = Height();
+    // Un píxel estirado para el fondo y otro para cada línea: la pizarra apenas gasta memoria.
+    HR(dev->CreateSurface(1, 1, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_ALPHA_MODE_PREMULTIPLIED, bgDot_.put()));
+    if (!FillDot(bgDot_.get(), background)) return false;
+    auto add = [&](IDCompositionSurface* dot, float x, float y, float sw, float sh) -> bool {
+        Com<IDCompositionVisual2> v;
+        HR(dev->CreateVisual(v.put()));
+        HR(v->SetContent(dot));
+        HR(v->SetBitmapInterpolationMode(DCOMPOSITION_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR));
+        HR(v->SetTransform(D2D1::Matrix3x2F::Scale(sw, sh) * D2D1::Matrix3x2F::Translation(x, y)));
+        HR(backdrop_->AddVisual(v.get(), FALSE, nullptr));
+        backdropVisuals_.push_back(std::move(v));
+        return true;
+    };
+    if (!add(bgDot_.get(), 0, 0, (float)w, (float)h)) return false;
+    if (gridStep >= 4) {
+        HR(dev->CreateSurface(1, 1, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_ALPHA_MODE_PREMULTIPLIED, gridDot_.put()));
+        if (!FillDot(gridDot_.get(), gridColor)) return false;
+        float lw = std::max(1.f, std::round(gridWidth));
+        // Cuadrícula centrada: el mismo margen a los dos lados.
+        float x0 = std::fmod((w - std::floor(w / gridStep) * gridStep) / 2, gridStep);
+        float y0 = std::fmod((h - std::floor(h / gridStep) * gridStep) / 2, gridStep);
+        for (float x = x0; x < w; x += gridStep)
+            if (!add(gridDot_.get(), std::round(x), 0, lw, (float)h)) return false;
+        for (float y = y0; y < h; y += gridStep)
+            if (!add(gridDot_.get(), 0, std::round(y), (float)w, lw)) return false;
+    }
+    boardOn_ = true;
+    UpdateAnnotOpacity();
+    return true;
+}
+
+bool Canvas::SetImage(uint32_t* px, int w, int h, const std::vector<core::Stroke>& censors) {
+    if (!inSpace_) return false;
+    ClearBackdrop();
+    // Primero, la censura opaca en los propios píxeles (con un píxel de margen).
+    for (const core::Stroke& c : censors) {
+        Box b = core::Inflate(core::StrokeBounds(c), 1);
+        int l = std::clamp((int)std::floor(b.l), 0, w), r = std::clamp((int)std::ceil(b.r), 0, w);
+        int t = std::clamp((int)std::floor(b.t), 0, h), bt = std::clamp((int)std::ceil(b.b), 0, h);
+        for (int y = t; y < bt; ++y)
+            for (int x = l; x < r; ++x) px[(size_t)y * w + x] = kCensorBase;
+    }
+    IDCompositionDesktopDevice* dev = g_gfx.dcomp.get();
+    if (!spaceFactory_) return false;
+    HR(spaceFactory_->CreateSurface(w, h, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_ALPHA_MODE_IGNORE, imageSurf_.put()));
+    {
+        // Se copia directamente a la textura de la superficie: sin un mapa de bits intermedio en la gráfica.
+        Com<IDXGISurface> ds;
+        POINT off{};
+        if (!CheckDevice(imageSurf_->BeginDraw(nullptr, __uuidof(IDXGISurface), (void**)ds.put(), &off), "Imagen BeginDraw"))
+            return false;
+        Com<ID3D11Texture2D> tex;
+        Com<ID3D11DeviceContext> ctx;
+        g_gfx.d3d->GetImmediateContext(ctx.put());
+        if (FAILED(ds.as(tex)) || !ctx) {
+            imageSurf_->EndDraw();
+            Log("La superficie de la imagen no es una textura");
+            return false;
+        }
+        // Por franjas a través de una textura intermedia pequeña y propia: UpdateSubresource de toda la imagen
+        // deja al controlador con un búfer de su tamaño que no devuelve.
+        constexpr int kBand = 64;
+        D3D11_TEXTURE2D_DESC td{};
+        td.Width = (UINT)w;
+        td.Height = (UINT)std::min(kBand, h);
+        td.MipLevels = td.ArraySize = 1;
+        td.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        td.SampleDesc.Count = 1;
+        td.Usage = D3D11_USAGE_STAGING;
+        td.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+        Com<ID3D11Texture2D> up;
+        if (FAILED(g_gfx.d3d->CreateTexture2D(&td, nullptr, up.put()))) {
+            imageSurf_->EndDraw();
+            Log("No se pudo preparar la subida de la imagen");
+            return false;
+        }
+        for (int y = 0; y < h; y += kBand) {
+            int bh = std::min(kBand, h - y);
+            D3D11_MAPPED_SUBRESOURCE mp;
+            if (FAILED(ctx->Map(up.get(), 0, D3D11_MAP_WRITE, 0, &mp))) {  // espera a que la gráfica copie la anterior
+                imageSurf_->EndDraw();
+                Log("No se pudo subir la imagen");
+                return false;
+            }
+            for (int r = 0; r < bh; ++r) memcpy((BYTE*)mp.pData + (size_t)r * mp.RowPitch, px + (size_t)(y + r) * w, (size_t)w * 4);
+            ctx->Unmap(up.get(), 0);
+            D3D11_BOX box{0, 0, 0, (UINT)w, (UINT)bh, 1};
+            ctx->CopySubresourceRegion(tex.get(), 0, (UINT)off.x, (UINT)(off.y + y), 0, up.get(), 0, &box);
+        }
+        ds.reset();
+        HR(imageSurf_->EndDraw());
+    }
+    HR(dev->CreateVisual(imageRoot_.put()));
+    HR(dev->CreateVisual(imageVisual_.put()));
+    HR(imageVisual_->SetContent(imageSurf_.get()));
+    HR(imageRoot_->SetBitmapInterpolationMode(DCOMPOSITION_BITMAP_INTERPOLATION_MODE_LINEAR));
+    HR(imageRoot_->SetBorderMode(DCOMPOSITION_BORDER_MODE_HARD));
+    HR(imageRoot_->AddVisual(imageVisual_.get(), FALSE, nullptr));
+    // Encima, la censura con su aspecto de siempre (rayas), que se amplía con la imagen.
+    if (!censors.empty()) {
+        if (!imageCensor_.Create(imageRoot_.get(), w, h, false, spaceFactory_.get())) return false;
+        Box all;
+        for (const core::Stroke& c : censors) all = core::Union(all, core::StrokeBounds(c));
+        if (ID2D1DeviceContext* dc = imageCensor_.Begin(ToRect(core::Inflate(all, 1)))) {
+            for (const core::Stroke& c : censors) DrawStroke(dc, c);
+            imageCensor_.End();
+        }
+    }
+    HR(dev->CreateScaleTransform(imageScale_.put()));
+    HR(dev->CreateTranslateTransform(imageMove_.put()));
+    IDCompositionTransform* parts[2] = {imageScale_.get(), imageMove_.get()};
+    HR(dev->CreateTransformGroup(parts, 2, imageTransform_.put()));
+    HR(imageRoot_->SetTransform(imageTransform_.get()));
+    HR(backdrop_->AddVisual(imageRoot_.get(), FALSE, nullptr));
+    SetImageView({}, nullptr, 0);
+    return true;
+}
+
+void Canvas::SetImageView(const core::ZoomView& v, const core::ZoomView* from, double seconds) {
+    if (!imageScale_) return;
+    // pantalla = imagen * z - offset * z
+    float z1 = v.zoom, x1 = -v.offset.x * v.zoom, y1 = -v.offset.y * v.zoom;
+    Com<IDCompositionAnimation> az, ax, ay;
+    if (from && seconds > 0 && SUCCEEDED(g_gfx.dcomp->CreateAnimation(az.put())) &&
+        SUCCEEDED(g_gfx.dcomp->CreateAnimation(ax.put())) && SUCCEEDED(g_gfx.dcomp->CreateAnimation(ay.put()))) {
+        // Las tres con la misma curva (frenando al final): la imagen se amplía sin desviarse.
+        auto curve = [&](IDCompositionAnimation* a, float v0, float v1) {
+            float d = v1 - v0, T = (float)seconds;
+            a->AddCubic(0, v0, 3 * d / T, -3 * d / (T * T), d / (T * T * T));
+            a->End(seconds, v1);
+        };
+        float z0 = from->zoom;
+        curve(az.get(), z0, z1);
+        curve(ax.get(), -from->offset.x * z0, x1);
+        curve(ay.get(), -from->offset.y * z0, y1);
+        imageScale_->SetScaleX(az.get());
+        imageScale_->SetScaleY(az.get());
+        imageMove_->SetOffsetX(ax.get());
+        imageMove_->SetOffsetY(ay.get());
+        return;
+    }
+    imageScale_->SetScaleX(z1);
+    imageScale_->SetScaleY(z1);
+    imageMove_->SetOffsetX(x1);
+    imageMove_->SetOffsetY(y1);
+}
 
 // ---------------------------------------------------------------- foco
 

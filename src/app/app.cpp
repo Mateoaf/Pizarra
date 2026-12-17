@@ -12,9 +12,11 @@
 #include "app/canvas.h"
 #include "app/gfx.h"
 #include "app/icons.h"
+#include "app/notes.h"
 #include "app/render.h"
 #include "app/selftest.h"
 #include "app/text.h"
+#include "app/viewer.h"
 
 using core::Box;
 using core::Pt;
@@ -32,19 +34,16 @@ constexpr double kTapSeconds = 0.35;  // pulsación más corta: alterna; más la
 const wchar_t kMainClass[] = L"PizarraPrincipal";
 const wchar_t kRunKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 
-const char* const kHotkeyKey[] = {"", "atajo_dibujar", "atajo_foco", "atajo_ocultar", "atajo_borrar"};
-const char* const kHotkeyDefault[] = {"", "Ctrl+Alt+D", "Ctrl+Alt+F", "Ctrl+Alt+H", "Ctrl+Alt+B"};
+const char* const kHotkeyKey[] = {"",           "atajo_dibujar", "atajo_foco",    "atajo_ocultar",
+                                  "atajo_borrar", "atajo_zoom",    "atajo_pizarra", "atajo_notas"};
+const char* const kHotkeyDefault[] = {"", "Ctrl+Alt+D", "Ctrl+Alt+F", "Ctrl+Alt+H", "Ctrl+Alt+B", "Ctrl+Alt+Z", "Ctrl+Alt+K", "Ctrl+Alt+N"};
+static_assert(sizeof kHotkeyKey / sizeof kHotkeyKey[0] == (size_t)HotkeyId::Count, "un atajo sin nombre");
+const char* const kBoardStyle[] = {"oscura", "clara", "translucida"};
 
 UINT VirtualKey(const std::string& key) {
     if (key.size() == 1) return (UINT)(unsigned char)key[0];  // letra o dígito, en mayúsculas
     if (key.size() >= 2 && key[0] == 'F') return VK_F1 + std::atoi(key.c_str() + 1) - 1;
     return 0;
-}
-
-std::wstring Fmt(S id, const std::wstring& arg) {
-    wchar_t b[1024];
-    swprintf(b, 1024, Tx(id), arg.c_str());
-    return b;
 }
 
 bool IsOurWindow(HWND h) {
@@ -102,7 +101,11 @@ int App::Run(const Options& opt) {
     }
     int code = selftest_ ? RunSelfTest(opt.report) : Loop();
 
+    notes_.reset();  // guarda las notas
+    viewer_.reset();
+    StopCountdown();
     if (Drawing()) LeaveDraw();
+    ExitSpace(false);
     SetFocus(false);
     if (radial_) radial_->Destroy();
     radial_.reset();
@@ -167,6 +170,16 @@ void App::RecoverDevice() {
     Log("Dispositivo gráfico perdido: se reconstruye");
     bool wasDrawing = Drawing();
     HMONITOR drawMon = wasDrawing && MonitorFor(drawSurface_) ? MonitorFor(drawSurface_)->handle : nullptr;
+    // El espacio no sobrevive al dispositivo (la imagen congelada se pierde); la pizarra se vuelve a abrir.
+    bool wasBoard = space_ == Space::Board, leaves = spaceLeavesDraw_;
+    if (space_ != Space::Screen) {
+        spaceLeavesDraw_ = false;
+        ExitSpace(false);
+    }
+    StopTimer(hwnd_, kTimerAnim);
+    dropSurface_ = -1;
+    clockShown_ = -1;
+    clockDrawn_ = {};
     drag_ = Drag::None;
     dragCanvas_ = nullptr;
     StopTimer(hwnd_, kTimerSmart);
@@ -210,6 +223,11 @@ void App::RecoverDevice() {
     for (Monitor& m : monitors_)
         if (scene_.HasStrokes(m.surface)) EnsureCanvas(m);
     if (wasDrawing && drawMon) EnterDraw(drawMon);
+    if (wasBoard && Drawing() && EnterSpace(Space::Board, false)) spaceLeavesDraw_ = leaves;
+    if (clockSurface_ >= 0) {
+        if (Monitor* cm = MonitorFor(clockSurface_)) EnsureCanvas(*cm);
+        RenderClock();
+    }
     if (focus) FollowFocus();
     RenderOverlay();
     g_gfx.Commit();
@@ -257,6 +275,12 @@ void App::LoadSettings() {
     focusSizeRef_ = std::clamp(settings_.GetInt("foco_tamano", 240), 80, 600);
     textMono_ = settings_.GetBool("texto_monoespaciado", false);
     textBackground_ = settings_.GetBool("texto_fondo", false);
+    std::string style = settings_.Get("pizarra_fondo", "oscura");
+    boardStyle_ = BoardStyle::Dark;
+    for (int i = 0; i < 3; ++i)
+        if (style == kBoardStyle[i]) boardStyle_ = (BoardStyle)i;
+    boardGrid_ = settings_.GetBool("pizarra_cuadricula", false);
+    countdownCustom_ = std::clamp(settings_.GetInt("cuenta_atras_minutos", 15), 1, 180);
     ink_.Configure(std::clamp(settings_.GetDouble("tinta_segundos", 2.5), 0.3, 60.0),
                    std::clamp(settings_.GetDouble("tinta_fundido", 0.6), 0.0, 5.0));
     for (int i = 1; i < (int)HotkeyId::Count; ++i) {
@@ -282,6 +306,9 @@ void App::SaveSettings() {
     settings_.SetInt("foco_tamano", focusSizeRef_);
     settings_.SetBool("texto_monoespaciado", textMono_);
     settings_.SetBool("texto_fondo", textBackground_);
+    settings_.Set("pizarra_fondo", kBoardStyle[(int)boardStyle_]);
+    settings_.SetBool("pizarra_cuadricula", boardGrid_);
+    if (!settings_.Has("cuenta_atras_minutos")) settings_.SetInt("cuenta_atras_minutos", countdownCustom_);
     for (int i = 1; i < (int)HotkeyId::Count; ++i)
         if (!settings_.Has(kHotkeyKey[i])) settings_.Set(kHotkeyKey[i], core::FormatHotkey(hotkeys_[i]));
     if (!settings_.Has("idioma")) settings_.Set("idioma", lang_);
@@ -394,6 +421,15 @@ void App::OnHotkey(HotkeyId id) {
     case HotkeyId::Clear:
         ClearAll();
         break;
+    case HotkeyId::Zoom:
+        ToggleZoom();
+        break;
+    case HotkeyId::Board:
+        ToggleBoard();
+        break;
+    case HotkeyId::Notes:
+        ToggleNotes();
+        break;
     default:
         break;
     }
@@ -417,6 +453,12 @@ void App::RefreshMonitors() {
         std::wstring device;
         RECT rect;
     };
+    if (space_ != Space::Screen) {  // cambia la geometría de los monitores: fuera el espacio
+        spaceLeavesDraw_ = false;
+        ExitSpace(false);
+    }
+    StopTimer(hwnd_, kTimerAnim);
+    dropSurface_ = -1;
     std::vector<Found> found;
     EnumDisplayMonitors(nullptr, nullptr,
                         [](HMONITOR h, HDC, LPRECT, LPARAM l) -> BOOL {
@@ -457,6 +499,15 @@ void App::RefreshMonitors() {
     }
     for (Monitor& m : monitors_)
         if (scene_.HasStrokes(m.surface)) EnsureCanvas(m);
+    if (clockSurface_ >= 0) {
+        if (Monitor* cm = MonitorFor(clockSurface_); cm && EnsureCanvas(*cm)) {
+            clockShown_ = -1;
+            clockDrawn_ = {};
+            RenderClock();
+        } else {
+            StopCountdown();
+        }
+    }
     if (bar_ && bar_->Exists()) bar_->PlaceOnMonitor(MonitorFromWindow(bar_->Hwnd(), MONITOR_DEFAULTTONEAREST));
     g_gfx.Commit();
     if (bar_) bar_->Refresh();
@@ -496,7 +547,8 @@ Canvas* App::EnsureCanvas(Monitor& m) {
 void App::ReleaseIdleCanvases() {
     // Sin anotaciones y en modo ratón, el lienzo se destruye y libera sus texturas.
     for (Monitor& m : monitors_)
-        if (m.canvas && m.surface != drawSurface_ && !scene_.HasStrokes(m.surface) &&
+        if (m.canvas && m.surface != drawSurface_ && !scene_.HasStrokes(m.surface) && m.surface != spaceSurface_ &&
+            m.surface != dropSurface_ && m.surface != clockSurface_ &&
             !(focusOn_ && m.surface == focusSurface_) && m.canvas.get() != laserCanvas_ &&
             !(editing_ && m.canvas.get() == textCanvas_)) {
             m.canvas->Destroy();
@@ -565,6 +617,10 @@ void App::EnterDraw(HMONITOR h) {
 
 void App::LeaveDraw() {
     if (!Drawing()) return;
+    if (space_ != Space::Screen) {  // el zoom, congelar y la pizarra solo existen en modo dibujo
+        spaceLeavesDraw_ = false;
+        ExitSpace(true);
+    }
     if (drag_ != Drag::None && dragCanvas_) PointerUp(dragCanvas_);
     leaveAfterStroke_ = false;
     if (editing_) FinishText();
@@ -714,6 +770,12 @@ LRESULT App::HandleMessage(UINT m, WPARAM w, LPARAM l) {
             StopTimer(hwnd_, kTimerFocus);
             FollowFocus();
             break;
+        case kTimerView:
+            StopTimer(hwnd_, kTimerView);
+            RenderSpace();
+            break;
+        case kTimerAnim: OnAnimTimer(); break;
+        case kTimerClock: OnClockTimer(); break;
         case kTimerDisplay:
             StopTimer(hwnd_, kTimerDisplay);
             RefreshMonitors();
@@ -732,6 +794,10 @@ LRESULT App::HandleMessage(UINT m, WPARAM w, LPARAM l) {
         return 0;
     case WM_APP_FOCUS:
         FollowFocus();
+        return 0;
+    case WM_APP_CLOSED:
+        if (w == 1) NotesClosed();
+        else if (w == 2) ViewerClosed();
         return 0;
     case WM_INPUT:
         // Movimiento del ratón mientras el foco está puesto: se agrupa en un pintado por fotograma.
@@ -777,8 +843,31 @@ LRESULT App::HandleMessage(UINT m, WPARAM w, LPARAM l) {
     case WM_QUERYENDSESSION:
         return TRUE;
     case WM_ENDSESSION:
-        if (w) SaveSettings();
+        if (w) {
+            if (notes_) notes_->Close();  // guarda las notas
+            SaveSettings();
+        }
         return 0;
     }
     return DefWindowProcW(hwnd_, m, w, l);
+}
+
+// ---------------------------------------------------------------- posición de las notas
+
+bool App::NotesRect(RECT* r) const {
+    std::string v = settings_.Get("notas_ventana");
+    int x, y, w, h;
+    if (std::sscanf(v.c_str(), "%d,%d,%d,%d", &x, &y, &w, &h) != 4 || w < 120 || h < 80) return false;
+    RECT cand = {x, y, x + w, y + h};
+    // Solo si sigue dentro de algún monitor.
+    if (!MonitorFromRect(&cand, MONITOR_DEFAULTTONULL)) return false;
+    *r = cand;
+    return true;
+}
+
+void App::SetNotesRect(const RECT& r) {
+    char b[64];
+    std::snprintf(b, sizeof b, "%ld,%ld,%ld,%ld", r.left, r.top, r.right - r.left, r.bottom - r.top);
+    settings_.Set("notas_ventana", b);
+    SaveSettings();
 }

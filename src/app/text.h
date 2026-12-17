@@ -16,8 +16,17 @@ enum class S {
     HotkeyBusy,
     ExcludeFailed,
     CensorAsk, CensorRemove, CensorKeep, Copied, CopyFailed, CropHint,
+    // fase 3
+    MenuZoom, MenuFreeze, MenuBoard, MenuBoardDark, MenuBoardLight, MenuBoardTranslucent, MenuBoardGrid,
+    MenuClock, MenuClockStop, MenuNotes, MenuViewer, MenuSave, MenuOpen, MenuPng,
+    HintZoom, HintFreeze, HintBoard, HintBoardStyle, HintGrid, HintClock, HintClockStop, HintNotes, HintViewer,
+    HintSave, HintOpen, HintPng,
+    BoardPage, SessionSaved, SessionSaveFailed, SessionOpened, SessionSkipped, SessionOpenFailed, PngSaved,
+    PngFailed, PrivateFailed, FileSession, FilePng, NotesTitle, NotesCue, ViewerTitle, ZoomFailed, MenuBackground,
     Count
 };
 
 void SetLanguage(bool spanish);
 const wchar_t* Tx(S id);
+#include <string>
+std::wstring Fmt(S id, const std::wstring& arg);  // sustituye %ls

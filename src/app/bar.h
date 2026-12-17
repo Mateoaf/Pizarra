@@ -14,6 +14,10 @@ enum class Cmd {
     ToolExtra0, ToolExtra1, ToolExtra2, ToolExtra3, ToolExtra4, ToolExtra5, ToolExtra6, ToolExtra7, ToolExtra8,
     MenuFocusRect, MenuTextMono, MenuTextBackground,
     MenuRounded, MenuHide, MenuHideBar, MenuSettings, MenuQuit,
+    // filas con varios botones (fase 3)
+    MenuZoom, MenuFreeze, MenuBoard, MenuBoardDark, MenuBoardLight, MenuBoardTranslucent, MenuBoardGrid,
+    MenuClock1, MenuClock3, MenuClock5, MenuClock10, MenuClockCustom, MenuClockStop,
+    MenuNotes, MenuViewer, MenuSave, MenuOpen, MenuPng,
 };
 
 // Icono de una herramienta (también lo usa el menú radial). Rectángulo en DIP.
@@ -53,6 +57,10 @@ public:
 protected:
     void Paint(ID2D1DeviceContext* dc, float w, float h) override;
     LRESULT Proc(UINT m, WPARAM w, LPARAM l) override;
+
+public:
+    // Centro en pantalla de una opción (para las pruebas).
+    POINT ItemCenter(Cmd c) const;
 
 private:
     Cmd HitTest(LPARAM l) const;

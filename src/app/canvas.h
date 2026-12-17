@@ -1,12 +1,16 @@
 // Lienzo de un monitor: ventana transparente encima de todo, hecha de capas de DirectComposition.
-// De abajo arriba: anotaciones (fijas, tinta temporal, trazo en curso), censura, foco y láser.
-// «Ocultar anotaciones» apaga solo el primer grupo: la censura sigue tapando.
+// De abajo arriba: anotaciones de la pantalla (fijas y tinta temporal), censura, espacio (pizarra o imagen
+// congelada, con sus propias capas), trazo en curso, foco, láser y cuenta atrás.
+// «Ocultar anotaciones» apaga solo las anotaciones: la censura sigue tapando.
+// El espacio queda por encima de la censura: la pizarra opaca la tapa y la translúcida la deja tapando debajo;
+// la imagen congelada lleva la censura dentro (ver SetImage).
 #pragma once
 #include <functional>
 #include <vector>
 
 #include "app/gfx.h"
 #include "core/scene.h"
+#include "core/view.h"
 
 using PaintFn = std::function<void(ID2D1DeviceContext*)>;
 
@@ -38,6 +42,31 @@ public:
     void DrawLaser(core::Box dirty, const PaintFn& paint);
     void ClearLaser();
 
+    // Espacio: Redraw, RedrawAll, DrawLive y la tinta temporal pasan a sus capas, con los trazos de la superficie
+    // `match` (página o 0) y la vista `View()` (escena -> pantalla).
+    bool EnterSpace(int match);
+    // keepImage: quita las capas del espacio pero deja la imagen (para animar su salida); luego, DropBackdrop.
+    void LeaveSpace(bool keepImage = false);
+    void DropBackdrop();
+    bool InSpace() const { return inSpace_; }
+    void SetSpaceSurface(int match) { spaceMatch_ = match; }
+    void SetView(const core::ZoomView& v) { view_ = v; }
+    const core::ZoomView& View() const { return view_; }
+    // Fondo de pizarra: color (ARGB) y cuadrícula (paso en píxeles; 0 = sin cuadrícula). Oculta las anotaciones
+    // de la pantalla mientras está puesto.
+    bool SetBoard(uint32_t background, uint32_t gridColor, float gridStep, float gridWidth);
+    // Imagen congelada (BGRA de arriba abajo, w x h = el monitor). Antes de subirla se pintan opacas encima las
+    // censuras: aunque la captura no las hubiera recogido, el contenido tapado no llega a la imagen.
+    bool SetImage(uint32_t* px, int w, int h, const std::vector<core::Stroke>& censors);
+    // Coloca la imagen según la vista; con `from` y seconds > 0, la anima desde esa vista.
+    void SetImageView(const core::ZoomView& v, const core::ZoomView* from, double seconds);
+
+    // Cuenta atrás: capa propia encima de todo.
+    void DrawClock(core::Box dirty, const PaintFn& paint);
+    void ClearClock();
+    void SetClockVisible(bool on);  // fuera mientras se captura la pantalla
+    void BlinkClock(double seconds);  // parpadea y se apaga (DWM: sin temporizadores)
+
     HWND Hwnd() const { return hwnd_; }
     int Surface() const { return surface_; }
     RECT Rect() const { return rc_; }
@@ -50,13 +79,41 @@ private:
     LRESULT OnPointer(UINT m, WPARAM w);
     bool CreateFocusVisuals();
 
+    struct LayerSet {
+        Layer fixed, temporal, censor;
+    };
+    LayerSet& Active() { return inSpace_ ? space_ : screen_; }
+    Layer& Pick(core::LayerId id);
+    RECT ScreenRect(core::Box sceneBox) const;
+    void ApplyView(ID2D1DeviceContext* dc) const;
+    void UpdateAnnotOpacity();
+    void ClearBackdrop();
+
     HWND hwnd_ = nullptr;
     int surface_ = 0;
     RECT rc_{};
     Com<IDCompositionTarget> target_;
     Com<IDCompositionVisual2> root_, annot_;
     Com<IDCompositionEffectGroup> annotEffect_;
-    Layer fixed_, temporal_, live_, censor_, laser_;
+    LayerSet screen_, space_;
+    Layer live_, laser_, clock_;
+    bool hidden_ = false;
+    // Espacio.
+    Com<IDCompositionVisual2> spaceRoot_, backdrop_, spaceAnnot_;
+    Com<IDCompositionEffectGroup> spaceAnnotEffect_;
+    bool inSpace_ = false, boardOn_ = false;
+    int spaceMatch_ = 0;
+    core::ZoomView view_;
+    Com<IDCompositionSurface> bgDot_, gridDot_, imageSurf_;
+    // Las superficies del espacio salen de una fábrica propia: DirectComposition guarda la memoria de sus
+    // superficies para reutilizarla, y soltar la fábrica al salir es lo que la devuelve (unos 13 MB del zoom).
+    Com<IDCompositionSurfaceFactory> spaceFactory_;
+    std::vector<Com<IDCompositionVisual2>> backdropVisuals_;
+    Com<IDCompositionVisual2> imageRoot_, imageVisual_;
+    Com<IDCompositionScaleTransform> imageScale_;
+    Com<IDCompositionTranslateTransform> imageMove_;
+    Com<IDCompositionTransform> imageTransform_;
+    Layer imageCensor_;
     // Foco: cuatro rectángulos oscuros (una superficie de 1x1 estirada) y el hueco.
     Com<IDCompositionVisual2> focusRoot_, focusRect_[4], focusHole_;
     Com<IDCompositionSurface> focusDot_, focusHoleSurf_;

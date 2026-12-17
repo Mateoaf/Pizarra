@@ -10,14 +10,26 @@ Aunque está pensada para Discord, funciona igual con cualquier otra app de víd
 2. Aparece una barra flotante y un icono en la bandeja del sistema (junto al reloj).
 3. Pulsa `Ctrl+Alt+D` para dibujar con el ratón o el lápiz. `Esc` vuelve al ratón.
 
-Necesita Windows 10 versión 2004 o posterior, de 64 bits.
+Necesita Windows 10 versión 2004 o posterior, de 64 bits. `Pizarra.exe` se descarga de las [releases](../../releases).
+
+### Instalar con winget
+
+```powershell
+winget install Mateoaf.Pizarra
+```
+
+Después se abre escribiendo `pizarra` en `Win+R` o en una terminal (winget no crea acceso en el menú Inicio para los programas portátiles). Para actualizarla:
+
+```powershell
+winget upgrade Mateoaf.Pizarra
+```
 
 ### El aviso de Windows al abrirlo
 
-`Pizarra.exe` no lleva firma digital (cuesta dinero cada año), así que la primera vez Windows SmartScreen puede decir «Windows protegió su PC».
+Las versiones de las *releases* van firmadas con un certificado de SignPath Foundation (ver la [política de firma](CODE_SIGNING.md)). Para verlo: clic derecho en `Pizarra.exe` → Propiedades → Firmas digitales.
 
-Para abrirlo de todas formas:
-1. Pulsa **Más información**.
+Aun así, mientras el certificado gana reputación, Windows SmartScreen puede decir la primera vez «Windows protegió su PC». Para abrirlo:
+1. Pulsa **Más información**. Debe salir «Editor: SignPath Foundation».
 2. Pulsa **Ejecutar de todas formas**.
 
 Solo pasa la primera vez.
@@ -110,7 +122,8 @@ Se guardan en `%APPDATA%\Pizarra`:
 
 1. Desmarca «Iniciar con Windows» en Ajustes, si lo marcaste.
 2. Pulsa «Salir» en el menú de la bandeja.
-3. Borra `Pizarra.exe` y la carpeta `%APPDATA%\Pizarra`.
+3. Borra `Pizarra.exe`, o con winget: `winget uninstall Mateoaf.Pizarra`.
+4. Borra la carpeta `%APPDATA%\Pizarra`.
 
 ## Compilar
 
@@ -128,4 +141,12 @@ python -m venv .venv
 .venv\Scripts\python build.py dist
 ```
 
-El resultado queda en `dist\Pizarra.exe`, con su huella en `dist\Pizarra.exe.sha256`. La compilación es reproducible: con el mismo código sale la misma huella. Las pruebas se pasan con `build.py test`, `tests\entrada_real.ps1` y `tests\medidas.ps1`.
+El resultado queda en `dist\Pizarra.exe`, con su huella en `dist\Pizarra.exe.sha256` y los manifiestos de winget en `dist\winget`.
+
+La compilación es reproducible: con el mismo código sale la misma huella que la del exe sin firmar de GitHub Actions (`Pizarra-sin-firmar`). El de la *release* tiene otra huella, porque lleva además la firma.
+
+Las pruebas se pasan con `build.py test`, `tests\entrada_real.ps1` y `tests\medidas.ps1`.
+
+## Licencia
+
+[MIT](LICENSE).

@@ -386,3 +386,22 @@ Medidos en este equipo: Windows 11, 1920×1200 a 60 Hz, gráfica Intel.
 - varios monitores, 4K y pantallas giradas;
 - lápiz real;
 - SmartScreen en otro equipo.
+
+## Publicar: firma con SignPath y winget
+
+- **Firma: SignPath Foundation**, gratis para código abierto.
+  - Azure Artifact Signing no admite particulares de fuera de Estados Unidos y Canadá.
+  - Un certificado OV pediría herramientas del SDK para firmar.
+  - Lo que se firma lo compila GitHub Actions (`.github/workflows/compilar.yml`) desde la etiqueta: nunca un exe hecho en un equipo personal.
+- **El flujo de GitHub Actions:**
+  - pasa las pruebas del núcleo y `build.py dist`. Las de integración no, porque necesitan escritorio y captura;
+  - con una etiqueta `vX.Y.Z` que coincida con `app.rc`, firma si están `SIGNPATH_API_TOKEN` y `SIGNPATH_ORGANIZATION_ID`, comprueba la firma y rehace la huella y los manifiestos (`build.py huella`);
+  - deja la release **en borrador**: se publica a mano;
+  - acciones fijadas por commit; solo el trabajo de la release puede escribir.
+- **winget:**
+  - `build.py dist` genera los tres manifiestos (versión, instalador `portable` con el comando `pizarra`, y descripción en `en-US`) en la ruta que tendrán en `microsoft/winget-pkgs`;
+  - el idioma por defecto es inglés porque el repositorio de winget es en inglés y la app también lo tiene;
+  - la dirección sale de `PIZARRA_REPO` (por defecto `Mateoaf/Pizarra`);
+  - comprobados con `winget validate`.
+- **La huella reproducible es la del exe sin firmar.** La firma cambia el archivo, así que la release publica la huella del firmado.
+- **`build.py` ya no falla si `build\Pizarra.exe` está abierto:** enlaza a `.nuevo` y, si hace falta, renombra el abierto a `.viejo`.

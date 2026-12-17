@@ -31,6 +31,12 @@ Leer esto primero; luego `CLAUDE.md`. El uso para el usuario final está en `REA
 
 ## Pendiente del usuario
 
+0. **Publicar** (decidido: código público con licencia MIT, firma con SignPath Foundation, y winget). Ya está en local: el flujo `.github/workflows/compilar.yml`, `.signpath/artifact-configuration.xml`, `LICENSE`, `CODE_SIGNING.md` y los manifiestos que genera `build.py dist`. Falta, por este orden:
+   1. el repositorio público en GitHub y el permiso para subir;
+   2. el alta en SignPath;
+   3. la etiqueta `v1.0.0` y publicar la release en borrador;
+   4. la PR a `microsoft/winget-pkgs`.
+
 1. Copiar `dist\Pizarra.exe` a **otro equipo** y comprobar:
    - el aviso de SmartScreen, y que «Más información» → «Ejecutar de todas formas» lo abre;
    - que `Get-FileHash` da la huella de `Pizarra.exe.sha256`.

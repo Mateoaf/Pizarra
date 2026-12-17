@@ -7,6 +7,8 @@
 #include "core/ink.h"
 #include "core/scene.h"
 #include "core/settings.h"
+#include "core/shapes.h"
+#include "core/textedit.h"
 
 using namespace core;
 
@@ -133,7 +135,7 @@ static void Temporal() {
     CHECK(sc.HasTemporal());
     sc.ExpireTemporal(&ch);
     CHECK(sc.Strokes().size() == 1 && !sc.HasTemporal());
-    CHECK(ch.size() == 2 && ch[0].temporal);
+    CHECK(ch.size() == 2 && ch[0].layer == LayerId::Temporal);
     // el historial ya no tiene los trazos caducados: deshacer quita el fijo
     CHECK(sc.Undo(&ch) && sc.Strokes().empty());
     CHECK(!sc.Undo(&ch));
@@ -236,6 +238,272 @@ static void Bounds() {
     CHECK(br.l <= 10 - 8 && br.b >= 60 + 8);
 }
 
+
+static Stroke Two(Tool t, float x0, float y0, float x1, float y1, int surface = 0) {
+    Stroke s = Line(x0, y0, x1, y1, surface);
+    s.tool = t;
+    return s;
+}
+
+static void History() {
+    std::printf("historial: varios, quitar, modificar, reemplazar\n");
+    Scene sc;
+    std::vector<Change> ch;
+    auto ids = sc.AddMany({Line(0, 0, 10, 0), Line(0, 20, 10, 20)}, &ch);
+    CHECK(ids.size() == 2 && sc.Strokes().size() == 2 && ch.size() == 2);
+    CHECK(sc.Undo(nullptr) && sc.Strokes().empty());  // duplicar se deshace de una vez
+    CHECK(sc.Redo(nullptr) && sc.Strokes().size() == 2);
+
+    CHECK(sc.RemoveIds({ids[0], 999}, nullptr));
+    CHECK(sc.Strokes().size() == 1 && !sc.Find(ids[0]));
+    CHECK(!sc.RemoveIds({999}, nullptr));  // nada que quitar: sin historial nuevo
+    CHECK(sc.Undo(nullptr) && sc.Find(ids[0]));
+
+    Stroke moved = *sc.Find(ids[1]);
+    MoveStroke(moved, {5, 7});
+    moved.color = 0xFF00FF00;
+    ch.clear();
+    CHECK(sc.Modify({moved}, &ch));
+    CHECK(ch.size() == 2);  // repinta donde estaba y donde está
+    CHECK(sc.Find(ids[1])->pts[0].x == 5 && sc.Find(ids[1])->color == 0xFF00FF00);
+    CHECK(sc.Undo(nullptr) && sc.Find(ids[1])->pts[0].x == 0 && sc.Find(ids[1])->color != 0xFF00FF00);
+    CHECK(sc.Redo(nullptr) && sc.Find(ids[1])->pts[0].y == 27);
+
+    uint32_t r = sc.Replace(ids[0], Two(Tool::Rect, 0, 0, 50, 50), nullptr);
+    CHECK(r > ids[1] && !sc.Find(ids[0]) && sc.Find(r)->tool == Tool::Rect);
+    CHECK(sc.Undo(nullptr) && sc.Find(ids[0]) && !sc.Find(r));  // vuelve el trazo original
+    CHECK(sc.Redo(nullptr) && sc.Find(r));
+    CHECK(sc.Replace(12345, Line(0, 0, 1, 1), nullptr) == 0);
+
+    // arrastrar una selección: vista previa sin historial y una sola acción al soltar
+    Scene d;
+    uint32_t m = d.Add(Line(0, 0, 10, 0), nullptr);
+    Stroke before = *d.Find(m), step = before;
+    for (int i = 0; i < 5; ++i) {
+        MoveStroke(step, {10, 0});
+        d.Preview({step}, nullptr);
+    }
+    d.RecordModify({before});
+    CHECK(d.Find(m)->pts[0].x == 50);
+    CHECK(d.Undo(nullptr) && d.Find(m)->pts[0].x == 0);
+    CHECK(d.Undo(nullptr) && d.Strokes().empty() && !d.CanUndo());  // solo dos acciones: añadir y mover
+
+    // el borrador junta lo que borra en una acción
+    Scene e;
+    for (int i = 0; i < 3; ++i) e.Add(Line((float)i, 0, (float)i, 10), nullptr);
+    std::vector<uint32_t> all;
+    for (const Stroke& s : e.Strokes()) all.push_back(s.id);
+    e.RemoveIds({all[0]}, nullptr);
+    e.RemoveIds({all[2]}, nullptr);
+    e.MergeLast(2);
+    CHECK(e.Strokes().size() == 1);
+    CHECK(e.Undo(nullptr) && e.Strokes().size() == 3);
+    CHECK(e.Redo(nullptr) && e.Strokes().size() == 1);
+    // añadir y quitar el mismo trazo en acciones juntadas se compensa
+    Scene f;
+    uint32_t x = f.Add(Line(0, 0, 1, 1), nullptr);
+    f.RemoveIds({x}, nullptr);
+    f.MergeLast(2);
+    CHECK(f.Strokes().empty() && !f.CanUndo());  // no queda nada que deshacer
+}
+
+static void Censors() {
+    std::printf("censura\n");
+    Scene sc;
+    std::vector<Change> ch;
+    Stroke c = Two(Tool::Censor, 100, 100, 200, 150);
+    c.temporal = true;  // aunque la tinta temporal esté activa, la censura no se desvanece
+    uint32_t id = sc.Add(c, &ch);
+    CHECK(!sc.Find(id)->temporal && ch[0].layer == LayerId::Censor);
+    sc.Add(Line(0, 0, 10, 10), nullptr);
+    sc.Add(Line(0, 0, 10, 10, 0, true), nullptr);
+    sc.ExpireTemporal(nullptr);
+    CHECK(sc.CountCensors() == 1);
+    CHECK(sc.ClearAll(nullptr, false));
+    CHECK(sc.Strokes().size() == 1 && sc.CountCensors() == 1);  // «Borrar todo» respeta la censura
+    CHECK(!sc.ClearAll(nullptr, false));                        // solo queda censura: nada que borrar
+    CHECK(sc.ClearAll(nullptr, true) && sc.Strokes().empty());  // confirmada, se quita también
+    CHECK(sc.Undo(nullptr) && sc.CountCensors() == 1);
+    CHECK(sc.HitTest(0, {150, 125}, 0) == id);  // dentro de la censura se toca
+    CHECK(sc.HitTest(0, {150, 125}, 0, false) == 0);
+    Box b = StrokeBounds(*sc.Find(id));
+    CHECK(b.l <= 100 && b.r >= 200 && b.t <= 100 && b.b >= 150);
+}
+
+static void Numbers() {
+    std::printf("numeración\n");
+    Scene sc;
+    auto num = [&](int surface) {
+        Stroke s;
+        s.tool = Tool::Number;
+        s.surface = surface;
+        s.number = sc.NextNumber(surface);
+        s.pts = {{0, 0}};
+        return sc.Add(s, nullptr);
+    };
+    CHECK(sc.NextNumber(0) == 1);
+    num(0);
+    uint32_t two = num(0);
+    num(0);
+    CHECK(sc.NextNumber(0) == 4);
+    CHECK(sc.NextNumber(1) == 1);  // cada monitor cuenta aparte
+    sc.RemoveIds({two}, nullptr);
+    CHECK(sc.NextNumber(0) == 2);  // el hueco se reutiliza
+    sc.Undo(nullptr);
+    CHECK(sc.NextNumber(0) == 4);
+    sc.Undo(nullptr);              // deshacer libera el último número
+    CHECK(sc.NextNumber(0) == 3);
+    Stroke n;
+    n.tool = Tool::Number;
+    n.width = 6;
+    n.pts = {{100, 100}};
+    float r = NumberRadius(6);
+    CHECK(HitStroke(n, {100 + r - 1, 100}, 0) && !HitStroke(n, {100 + r + 12, 100}, 0));
+    n.pts.push_back({300, 100});  // con flecha
+    CHECK(HitStroke(n, {250, 101}, 0));
+    CHECK(StrokeBounds(n).r >= 300);
+}
+
+static void Hits() {
+    std::printf("tocar trazos (borrador y selección)\n");
+    Stroke pen = Line(0, 0, 100, 0);
+    pen.width = 10;
+    pen.border = 2;
+    CHECK(HitStroke(pen, {50, 6}, 0) && !HitStroke(pen, {50, 9}, 0) && HitStroke(pen, {50, 9}, 3));
+    Stroke r = Two(Tool::Rect, 0, 0, 100, 100);
+    r.width = 4;
+    r.border = 0;
+    CHECK(HitStroke(r, {1, 50}, 0) && !HitStroke(r, {50, 50}, 0) && !HitStroke(r, {-5, 50}, 0));
+    Stroke e = Two(Tool::Ellipse, 0, 0, 200, 100);
+    e.width = 4;
+    e.border = 0;
+    CHECK(HitStroke(e, {100, 1}, 0) && HitStroke(e, {199, 50}, 0) && !HitStroke(e, {100, 50}, 0) &&
+          !HitStroke(e, {5, 5}, 0));
+    Stroke t;
+    t.tool = Tool::Text;
+    t.pts = {{10, 10}};
+    t.textW = 80;
+    t.textH = 20;
+    CHECK(HitStroke(t, {50, 20}, 0) && !HitStroke(t, {150, 20}, 0));
+
+    Scene sc;
+    uint32_t a = sc.Add(Line(0, 0, 100, 0), nullptr);
+    uint32_t b = sc.Add(Line(50, -50, 50, 50), nullptr);
+    CHECK(sc.HitTest(0, {50, 0}, 2) == b);  // el de más arriba
+    CHECK(sc.HitTest(0, {10, 0}, 2) == a);
+    CHECK(sc.HitTest(1, {10, 0}, 2) == 0);
+    auto in = sc.InBox(0, {-20, -20, 120, 20});
+    CHECK(in.size() == 1 && in[0] == a);
+
+    Stroke txt = t;
+    ScaleStroke(txt, {10, 10, 90, 30}, {10, 10, 170, 50});
+    NEAR(txt.textW, 160);  // el texto escala sin deformarse
+    Stroke sq = Two(Tool::Rect, 10, 10, 20, 20);
+    ScaleStroke(sq, {10, 10, 20, 20}, {0, 0, 40, 20});
+    NEAR(sq.pts[1].x, 40); NEAR(sq.pts[1].y, 20); NEAR(sq.pts[0].x, 0);
+}
+
+static void Snap() {
+    std::printf("Mayús: ángulos y cuadrados\n");
+    Pt p = SnapAngle({0, 0}, {100, 8});
+    NEAR(p.y, 0); NEAR(p.x, std::hypot(100.f, 8.f));
+    p = SnapAngle({0, 0}, {70, 60});
+    NEAR(p.x, p.y);  // 45 grados
+    p = SnapAngle({10, 10}, {12, -90});
+    NEAR(p.x, 10); CHECK(p.y < 10);  // vertical hacia arriba
+    p = SnapSquare({0, 0}, {50, -20});
+    NEAR(p.x, 50); NEAR(p.y, -50);
+    p = SnapSquare({0, 0}, {-10, 30});
+    NEAR(p.x, -30); NEAR(p.y, 30);
+}
+
+static std::vector<Pt> Wobbly(std::vector<Pt> corners, bool close, float noise, float step = 4) {
+    std::vector<Pt> out;
+    if (close) corners.push_back(corners.front());
+    unsigned seed = 7;
+    auto rnd = [&] { seed = seed * 1103515245u + 12345u; return ((seed >> 16) % 1000) / 1000.f - 0.5f; };
+    for (size_t i = 1; i < corners.size(); ++i) {
+        Pt a = corners[i - 1], b = corners[i];
+        int n = std::max(1, (int)(Dist(a, b) / step));
+        for (int k = 0; k < n; ++k) {
+            Pt q = a + (b - a) * ((float)k / n);
+            out.push_back({q.x + rnd() * noise, q.y + rnd() * noise});
+        }
+    }
+    out.push_back(corners.back());
+    return out;
+}
+
+static std::vector<Pt> Oval(float cx, float cy, float rx, float ry, float noise, float turns = 1.0f) {
+    std::vector<Pt> out;
+    unsigned seed = 3;
+    auto rnd = [&] { seed = seed * 1103515245u + 12345u; return ((seed >> 16) % 1000) / 1000.f - 0.5f; };
+    for (int i = 0; i <= 120 * turns; ++i) {
+        float a = i / 120.f * 6.2831853f;
+        out.push_back({cx + (rx + rnd() * noise) * std::cos(a), cy + (ry + rnd() * noise) * std::sin(a)});
+    }
+    return out;
+}
+
+static void SmartShapes() {
+    std::printf("forma inteligente\n");
+    Shape s;
+    CHECK(RecognizeShape(Wobbly({{0, 0}, {300, 40}}, false, 4), &s) && s.tool == Tool::Line);
+    NEAR(s.a.x, Wobbly({{0, 0}, {300, 40}}, false, 4).front().x);
+    CHECK(RecognizeShape(Wobbly({{0, 0}, {200, 0}, {200, 120}, {0, 120}}, true, 4), &s) && s.tool == Tool::Rect);
+    CHECK(std::fabs(s.b.x - s.a.x - 200) < 6 && std::fabs(s.b.y - s.a.y - 120) < 6);
+    CHECK(RecognizeShape(Oval(200, 200, 150, 80, 5), &s) && s.tool == Tool::Ellipse);
+    CHECK(RecognizeShape(Oval(200, 200, 90, 90, 4, 1.05f), &s) && s.tool == Tool::Ellipse);  // se pasa un poco
+    // flecha de un trazo: cuerpo y una barba que vuelve
+    CHECK(RecognizeShape(Wobbly({{0, 0}, {300, 0}, {270, -25}}, false, 2), &s) && s.tool == Tool::Arrow);
+    NEAR(s.a.x, Wobbly({{0, 0}, {300, 0}, {270, -25}}, false, 2).front().x);
+    CHECK(std::fabs(s.b.x - 300) < 4);
+
+    // lo que no debe convertirse
+    CHECK(!RecognizeShape(Wobbly({{0, 0}, {10, 5}}, false, 1), &s));                     // muy corto
+    CHECK(!RecognizeShape(Wobbly({{0, 0}, {100, 80}, {200, 0}, {300, 80}}, false, 2), &s));  // zigzag
+    CHECK(!RecognizeShape(Oval(200, 200, 150, 80, 3, 0.6f), &s));                        // arco abierto
+    CHECK(!RecognizeShape(Wobbly({{0, 0}, {200, 0}, {200, 120}}, false, 2), &s));        // esquina, no rectángulo
+    std::vector<Pt> scribble;
+    for (int i = 0; i < 200; ++i) scribble.push_back({(float)(i * 3 % 97), (float)(i * 7 % 53)});
+    CHECK(!RecognizeShape(scribble, &s));
+}
+
+static void Editing() {
+    std::printf("edición de texto\n");
+    TextEdit t;
+    t.Insert(std::wstring(L"hola mundo"));
+    CHECK(t.Text() == L"hola mundo" && t.Caret() == 10);
+    t.Backspace(true);
+    CHECK(t.Text() == L"hola ");
+    t.Insert(L'\r');
+    t.Insert(std::wstring(L"adiós"));
+    CHECK(t.Text() == L"hola \nadiós");
+    t.Up();
+    CHECK(t.Caret() == 5);  // columna 5 en una línea de 5
+    t.Home();
+    CHECK(t.Caret() == 0);
+    t.Down();
+    CHECK(t.Caret() == 6);
+    t.End();
+    t.Left();
+    t.Delete();
+    CHECK(t.Text() == L"hola \nadió");
+    t.Insert(L'\x07');  // un control no escribe nada
+    CHECK(t.Text() == L"hola \nadió");
+    t.Insert(std::wstring(L"x\r\ny"));
+    CHECK(t.Text() == L"hola \nadióx\ny");  // CRLF pegado cuenta una sola línea
+    t.Home();
+    t.Backspace();
+    CHECK(t.Text() == L"hola \nadióxy" && t.Caret() == 11);
+    TextEdit e;
+    e.Backspace();
+    e.Delete();
+    e.Left();
+    e.Up();
+    CHECK(e.Text().empty() && e.Caret() == 0);
+}
+
 int main() {
     Geometry();
     Widths();
@@ -244,6 +512,13 @@ int main() {
     Fade();
     SettingsText();
     Bounds();
+    History();
+    Censors();
+    Numbers();
+    Hits();
+    Snap();
+    SmartShapes();
+    Editing();
     std::printf("%d comprobaciones, %d fallos\n", g_checks, g_fails);
     return g_fails ? 1 : 0;
 }

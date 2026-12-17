@@ -9,3 +9,4 @@ zig-out/
 spikes/01_lienzo/manual.txt
 spikes/01_lienzo/diag.txt
 build/
+dist/

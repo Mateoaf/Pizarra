@@ -2,12 +2,14 @@
 
 #include "app/common.h"
 
+#include <dwmapi.h>
 #include <psapi.h>
 
 #include <algorithm>
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
+#include <functional>
 #include <string>
 
 #include "app/app.h"
@@ -15,8 +17,10 @@
 #include "app/canvas.h"
 #include "app/capture.h"
 #include "app/gfx.h"
+#include "app/notes.h"
 #include "app/radial.h"
 #include "app/render.h"
+#include "app/viewer.h"
 
 using core::Box;
 using core::Pt;
@@ -244,6 +248,17 @@ void RestoreClipboardText(bool had, const std::wstring& t) {
 
 int RunSelfTest(const std::wstring& reportPath) {
     Line("Pruebas de integración de Pizarra");
+    // Algunas pruebas mueven el ratón de verdad: se espera a que nadie toque el equipo (como entrada_real.ps1).
+    for (ULONGLONG t0 = GetTickCount64();;) {
+        LASTINPUTINFO li{sizeof li};
+        GetLastInputInfo(&li);
+        if (GetTickCount() - li.dwTime >= 5000) break;
+        if (GetTickCount64() - t0 > 5 * 60 * 1000) {
+            Line("Sin 5 s de reposo del usuario en 5 min: no se prueba");
+            return 2;
+        }
+        Pump(250);
+    }
     HMONITOR hmon = MonitorFromPoint({0, 0}, MONITOR_DEFAULTTOPRIMARY);
     const App::Monitor* mon = nullptr;
     for (const App::Monitor& m : g_app.Monitors())
@@ -844,6 +859,609 @@ int RunSelfTest(const std::wstring& reportPath) {
     MoveMouse(cursor0);
     Pump(100);
     Check(g_app.CanvasCount() == 0, "Sin foco ni anotaciones no queda lienzo", "%d", g_app.CanvasCount());
+
+    // ================================================================ Fase 3
+    // Fondo gris en todo el monitor: la imagen ampliada solo enseña cosas conocidas.
+    HWND full = MakeBackground(mr);
+    POINT center = {mr.left + (LONG)cx, mr.top + (LONG)cy};
+    MoveMouse(center);
+    Pump(250);
+    auto privateMb = [] {
+        PROCESS_MEMORY_COUNTERS_EX pm{};
+        pm.cb = sizeof pm;
+        K32GetProcessMemoryInfo(GetCurrentProcess(), (PROCESS_MEMORY_COUNTERS*)&pm, sizeof pm);
+        return pm.PrivateUsage / 1048576.0;
+    };
+    // Marcas del contenido de la pantalla (ventanas, no trazos): dos cuadros azules a ±100 px del centro.
+    auto mark = [&](float x, float y) {
+        RECT r = {mr.left + (LONG)x - 10, mr.top + (LONG)y - 10, mr.left + (LONG)x + 10, mr.top + (LONG)y + 10};
+        HWND h = MakeSecret(r);  // tablero blanco y negro: se reconoce a cualquier escala
+        return h;
+    };
+    // Píxeles «del secreto» (blanco o negro puros, o el rojo del texto) en todo el monitor.
+    auto secretPixels = [&](int step) {
+        long n = 0;
+        for (int y = 0; y < mh; y += step)
+            for (int x = 0; x < mw; x += step) {
+                uint32_t p = cap.Px(x, y);
+                n += (R(p) > 245 && G(p) > 245 && B(p) > 245) || (R(p) < 10 && G(p) < 10 && B(p) < 10) ||
+                     Near(p, 0xFFE61414, 40);
+            }
+        return n;
+    };
+    auto markAt = [&](float x, float y) {  // ¿se ve el tablero de una marca alrededor de (x, y)?
+        int bw = 0, bk = 0;
+        for (int dy = -8; dy <= 8; dy += 2)
+            for (int dx = -8; dx <= 8; dx += 2) {
+                uint32_t p = px(x + dx, y + dy);
+                bw += R(p) > 230 && G(p) > 230;
+                bk += R(p) < 30 && G(p) < 30;
+            }
+        return bw > 3 && bk > 3;
+    };
+
+    // 17. Zoom congelado: amplía alrededor del cursor, con la imagen tomada antes de enseñarse.
+    HWND markA = mark(cx - 100, cy), markB = mark(cx + 100, cy);
+    Pump(200);
+    grab();
+    Check(markAt(cx - 100, cy) && markAt(cx + 100, cy) && !markAt(cx - 200, cy), "Control: las marcas se ven en su sitio");
+    double memBefore = privateMb();
+    g_app.ToggleZoom();
+    Pump(450);  // la animación de entrada dura 0,2 s
+    double memZoom = privateMb();
+    grab();
+    Check(g_app.Zooming() && std::fabs(g_app.View().zoom - 2) < 0.01f, "El zoom se abre a 2x", "%.2fx", g_app.View().zoom);
+    Check(markAt(cx - 200, cy) && markAt(cx + 200, cy) && !markAt(cx - 100, cy),
+          "Zoom: las marcas salen al doble de distancia del cursor");
+    DestroyWindow(markA);
+    DestroyWindow(markB);
+    Pump(250);
+    grab();
+    Check(markAt(cx - 200, cy) && markAt(cx + 200, cy), "La imagen está congelada: quitar las marcas no cambia lo que se ve");
+    Check(memZoom - memBefore < 20, "Memoria con el zoom abierto", "+%.1f MB", memZoom - memBefore);
+    // Quieto: ni pintados ni temporizadores.
+    Pump(200);
+    Counters z0 = g_counters;
+    Pump(1000);
+    Check(g_counters.commits == z0.commits && g_counters.draws == z0.draws && ActiveTimers() == 0,
+          "Con el zoom abierto y el ratón quieto no se pinta nada", "%ld commits, %d temporizadores",
+          g_counters.commits - z0.commits, ActiveTimers());
+    // Dibujar sobre el zoom: se ve donde se dibuja, nítido, y se guarda en coordenadas de la imagen.
+    g_app.SetTool(core::Tool::Pen, false);
+    g_app.SetColor(0, false);
+    Pt zs0 = {cx - 150, cy + 120}, zs1 = {cx + 150, cy + 120};
+    drag(Seg(zs0, zs1));
+    grab();
+    Check(Near(px(cx, cy + 120), 0xFFFFD60A, 30), "Lo dibujado en el zoom aparece encima", "%s", Hex(px(cx, cy + 120)));
+    const core::Stroke* zst = g_app.FrozenScene().Strokes().empty() ? nullptr : &g_app.FrozenScene().Strokes().back();
+    Check(zst && std::fabs(zst->pts.front().x - (cx - 75)) < 1.5f && std::fabs(zst->pts.front().y - (cy + 60)) < 1.5f &&
+              std::fabs(zst->width - g_app.WidthPxFor(surface) / 2) < 0.01f,
+          "El trazo se guarda en coordenadas de la imagen", "x %.1f", zst ? zst->pts.front().x : -1.f);
+    Check(g_app.Scene().Strokes().empty() && g_app.CanUndo(), "Historial propio: la pantalla no recibe el trazo");
+    // Rueda: amplía; con Ctrl, cambia el grosor y no la ampliación.
+    float z1 = g_app.View().zoom;
+    g_app.Wheel(120);
+    PumpNow();
+    float z2 = g_app.View().zoom;
+    Check(std::fabs(z2 - z1 * 1.25f) < 0.01f, "La rueda amplía de 1,25 en 1,25", "%.2fx -> %.2fx", z1, z2);
+    INPUT ctrl[2] = {};
+    ctrl[0].type = ctrl[1].type = INPUT_KEYBOARD;
+    ctrl[0].ki.wVk = ctrl[1].ki.wVk = VK_CONTROL;
+    ctrl[1].ki.dwFlags = KEYEVENTF_KEYUP;
+    SendInput(1, &ctrl[0], sizeof(INPUT));
+    Pump(80);
+    int w0 = g_app.WidthRef();
+    g_app.Wheel(120);
+    PumpNow();
+    int w1 = g_app.WidthRef();
+    SendInput(1, &ctrl[1], sizeof(INPUT));
+    Pump(80);
+    Check(w1 == w0 + 1 && std::fabs(g_app.View().zoom - z2) < 0.001f, "Ctrl+rueda en el zoom cambia el grosor",
+          "grosor %d -> %d, %.2fx", w0, w1, g_app.View().zoom);
+    g_app.SetWidth(w0);
+    g_app.Wheel(-120);
+    PumpNow();
+    // Mover el ratón recorre la imagen; en el borde se ve el borde.
+    MoveMouse({mr.left + 2, center.y});
+    Pump(200);
+    Check(g_app.View().offset.x < 2.5f, "Llevar el cursor al borde enseña el borde de la imagen", "offset %.1f",
+          g_app.View().offset.x);
+    MoveMouse(center);
+    Pump(200);
+    // Esc sale: lo dibujado se descarta y la imagen se libera.
+    g_app.Key(VK_ESCAPE);
+    Pump(400);
+    grab();
+    Check(!g_app.Zooming() && g_app.FrozenScene().Strokes().empty() && Near(px(cx, cy + 120), kGray, 12),
+          "Al salir del zoom, lo dibujado en él desaparece");
+    Check(!g_app.Drawing(), "Salir del zoom abierto desde el modo ratón vuelve al ratón");
+    Pump(300);
+    double memAfter = privateMb();
+    // Que no crezca con cada uso (subir la imagen de una vez dejaba 13 MB al controlador).
+    for (int i = 0; i < 2; ++i) {
+        g_app.ToggleZoom();
+        Pump(400);
+        g_app.Key(VK_ESCAPE);
+        Pump(500);
+    }
+    double memAgain = privateMb();
+    Line("  memoria privada: antes del zoom %.1f MB, abierto %.1f, al salir %.1f, tras dos zooms más %.1f", memBefore, memZoom,
+         memAfter, memAgain);
+    Check(memAfter - memBefore < 3, "Al salir del zoom no queda memoria", "%+.1f MB respecto a antes", memAfter - memBefore);
+    Check(memAgain - memAfter < 2, "El zoom no acumula memoria con cada uso", "%+.1f MB en dos usos más",
+          memAgain - memAfter);
+    Check(g_app.CanvasCount() == 0 && ActiveTimers() == 0, "Tras el zoom no queda lienzo ni temporizador", "%d, %d",
+          g_app.CanvasCount(), ActiveTimers());
+
+    // 18. Zoom y congelar sobre una censura: ningún fotograma deja ver lo tapado.
+    RECT secM = {(LONG)cx - 160, (LONG)cy - 70, (LONG)cx + 160, (LONG)cy + 70};
+    RECT secS = secM;
+    OffsetRect(&secS, mr.left, mr.top);
+    HWND secret2 = MakeSecret(secS);
+    Pump(200);
+    grab();
+    Check(secretPixels(2) > 1000, "Control: el secreto se ve sin censura", "%ld píxeles", secretPixels(2));
+    g_app.AddStrokeForTest(surface, MakeStroke(core::Tool::Censor, {{(float)secM.left - 10, (float)secM.top - 10},
+                                                                    {(float)secM.right + 10, (float)secM.bottom + 10}},
+                                               0, 0, 0xFF000000));
+    long zf = 0, zbad = 0, zworst = 0;
+    auto leakFrame = [&] {
+        long n = secretPixels(3);
+        ++zf;
+        if (n) ++zbad;
+        zworst = std::max(zworst, n);
+    };
+    auto watchAll = [&](DWORD ms, const std::function<void()>& action) {
+        bool done = false;
+        cap.Grab(ms, [&] {
+            if (!done) {
+                done = true;
+                action();
+            }
+            PumpNow();
+        }, leakFrame);
+    };
+    grab();
+    leakFrame();
+    watchAll(500, [&] { g_app.ToggleZoom(); });                          // entrada animada
+    watchAll(400, [&] { MoveMouse({center.x + 300, center.y + 150}); });  // recorrer la imagen
+    watchAll(300, [&] { g_app.Wheel(120); });                             // ampliar
+    watchAll(300, [&] { g_app.Wheel(120); });
+    watchAll(400, [&] { MoveMouse({center.x - 400, center.y - 200}); });
+    watchAll(500, [&] { g_app.Key(VK_ESCAPE); });                         // salida animada
+    Check(zf > 10 && zbad == 0, "Zoom sobre una censura: tapa en todos los fotogramas", "%ld fotogramas, %ld con fugas (máx. %ld)",
+          zf, zbad, zworst);
+    MoveMouse(center);
+    Pump(150);
+    // Congelar: la misma imagen a 1x, y tapando también.
+    long zf0 = zf;
+    watchAll(300, [&] { g_app.ToggleFreeze(); });
+    Check(g_app.FrozenStill() && std::fabs(g_app.View().zoom - 1) < 0.001f, "Congelar fija la imagen a 1x");
+    DestroyWindow(secret2);  // la ventana se va, pero la imagen congelada no cambia
+    Pump(250);
+    grab();
+    int stillCensor = countNear({(float)secM.left, (float)secM.top, (float)secM.right, (float)secM.bottom}, kCensorBase, 4);
+    Check(stillCensor > 1000, "Con la pantalla congelada, lo de debajo puede cambiar sin que se vea", "%d píxeles de censura",
+          stillCensor);
+    drag(Seg({cx - 100, cy + 200}, {cx + 100, cy + 200}));
+    grab();
+    Check(Near(px(cx, cy + 200), 0xFFFFD60A, 30) && g_app.Scene().Strokes().size() == 1,
+          "Se dibuja sobre la pantalla congelada, en su propio historial");
+    g_app.Wheel(120);  // en congelar, la rueda es el grosor
+    PumpNow();
+    Check(std::fabs(g_app.View().zoom - 1) < 0.001f, "En congelar la rueda no amplía");
+    g_app.SetWidth(w0);
+    watchAll(300, [&] { g_app.ToggleFreeze(); });
+    Check(zbad == 0 && !g_app.FrozenStill(), "Congelar y soltar sobre una censura: tapa en todos los fotogramas",
+          "%ld fotogramas", zf - zf0);
+    g_app.ClearAll();
+    g_app.ConfirmClearCensors(true);
+    bar = g_app.GetBar();
+    bar->confirm.Close();
+    Pump(150);
+
+    // 19. Pizarra: fondo, páginas, historial y «Borrar todo» por página.
+    Pt sp0 = {cx - 300, cy - 200};
+    g_app.AddStrokeForTest(surface, MakeStroke(core::Tool::Pen, Seg(sp0, sp0 + Pt{200, 0}), 12, 4, 0xFF00D8FF));
+    g_app.SetBoardStyle(BoardStyle::Dark);
+    g_app.SetBoardGrid(false);
+    g_app.ToggleBoard();
+    Pump(150);
+    grab();
+    uint32_t boardBg = px(cx, cy);
+    Check(g_app.OnBoard() && Near(boardBg, 0xFF1C1E21, 6), "Pizarra oscura: tapa el escritorio", "%s", Hex(boardBg));
+    Check(Near(px(sp0.x + 100, sp0.y), 0xFF1C1E21, 6), "Los trazos de la pantalla no salen en la pizarra", "%s",
+          Hex(px(sp0.x + 100, sp0.y)));
+    auto gridDiff = [&] {  // píxeles de una fila que se apartan del fondo
+        int n = 0;
+        for (int x = 0; x < mw; ++x) n += !Near(px((float)x, cy + 7), boardBg, 4);
+        return n;
+    };
+    int noGrid = gridDiff();
+    g_app.SetBoardGrid(true);
+    Pump(100);
+    grab();
+    int withGrid = gridDiff();
+    Check(noGrid == 0 && withGrid > 10, "Cuadrícula opcional", "%d -> %d píxeles de línea en una fila", noGrid, withGrid);
+    g_app.SetBoardGrid(false);
+    drag(Seg({cx - 100, cy}, {cx + 100, cy}));
+    grab();
+    Check(Near(px(cx, cy), 0xFFFFD60A, 30) && g_app.BoardScene().HasStrokes(0), "Se dibuja en la página 1");
+    g_app.Key(VK_NEXT);
+    Pump(100);
+    grab();
+    Check(g_app.Page() == 1 && Near(px(cx, cy), boardBg, 6), "AvPág: página nueva y vacía", "página %d", g_app.Page() + 1);
+    drag(Seg({cx - 100, cy + 100}, {cx + 100, cy + 100}));
+    g_app.Key(VK_PRIOR);
+    Pump(100);
+    grab();
+    Check(g_app.Page() == 0 && Near(px(cx, cy), 0xFFFFD60A, 30) && Near(px(cx, cy + 100), boardBg, 6),
+          "Cada página enseña solo lo suyo");
+    g_app.Key(VK_NEXT);
+    Pump(50);
+    g_app.ClearAll();
+    Pump(100);
+    Check(!g_app.BoardScene().HasStrokes(1) && g_app.BoardScene().HasStrokes(0) && g_app.Scene().Strokes().size() == 1,
+          "«Borrar todo» en la pizarra limpia solo la página actual",
+          "pág. 1: %d, pág. 2: %d, pantalla: %zu", (int)g_app.BoardScene().HasStrokes(0),
+          (int)g_app.BoardScene().HasStrokes(1), g_app.Scene().Strokes().size());
+    g_app.Undo();
+    Pump(50);
+    Check(g_app.BoardScene().HasStrokes(1), "Deshacer devuelve la página borrada");
+    g_app.Key(VK_PRIOR);
+    g_app.Undo();  // deshace el trazo de la página 2: la pizarra la enseña
+    Pump(100);
+    Check(g_app.Page() == 1 && !g_app.BoardScene().HasStrokes(1), "Deshacer algo de otra página la enseña",
+          "página %d", g_app.Page() + 1);
+    g_app.Redo();
+    // Translúcida: se ve el escritorio atenuado y la censura de la pantalla sigue tapando.
+    RECT sec3M = {(LONG)cx + 200, (LONG)cy - 300, (LONG)cx + 480, (LONG)cy - 160};
+    RECT sec3S = sec3M;
+    OffsetRect(&sec3S, mr.left, mr.top);
+    g_app.LeaveSpace();
+    HWND secret3 = MakeSecret(sec3S);
+    g_app.AddStrokeForTest(surface, MakeStroke(core::Tool::Censor, {{(float)sec3M.left - 10, (float)sec3M.top - 10},
+                                                                    {(float)sec3M.right + 10, (float)sec3M.bottom + 10}},
+                                               0, 0, 0xFF000000));
+    Pump(100);
+    g_app.SetBoardStyle(BoardStyle::Translucent);
+    zf = zbad = 0;
+    watchAll(400, [&] { g_app.ToggleBoard(); });
+    uint32_t tr = px(cx - 450, cy + 250);
+    Check(g_app.OnBoard() && R(tr) > 40 && R(tr) < 120, "Pizarra translúcida: el escritorio se ve atenuado", "%s", Hex(tr));
+    Check(!Near(px(sp0.x + 100, sp0.y), 0xFF00D8FF, 60), "Translúcida: los trazos de la pantalla no salen",
+          "%s", Hex(px(sp0.x + 100, sp0.y)));
+    watchAll(300, [&] { g_app.LeaveSpace(); });
+    Check(zbad == 0, "Pizarra translúcida: la censura sigue tapando", "%ld fotogramas, %ld con fugas", zf, zbad);
+    grab();
+    Check(Near(px(sp0.x + 100, sp0.y), 0xFF00D8FF, 40), "Al salir de la pizarra vuelven los trazos de la pantalla");
+    g_app.SetBoardStyle(BoardStyle::Dark);
+    g_app.ClearAll();
+    g_app.ConfirmClearCensors(true);
+    bar = g_app.GetBar();
+    bar->confirm.Close();
+    DestroyWindow(secret3);
+    g_app.LeaveDraw();
+    Pump(150);
+
+    // 20. Cuenta atrás: la ve quien mira, cambia cada segundo y al terminar no queda nada.
+    auto clockPixels = [&] {
+        int n = 0;
+        for (int y = 0; y < mh / 4; ++y)
+            for (int x = mw * 3 / 4; x < mw; ++x) n += R(cap.Px(x, y)) > 240 && G(cap.Px(x, y)) > 240 && B(cap.Px(x, y)) > 240;
+        return n;
+    };
+    auto clockShot = [&] {
+        std::vector<uint32_t> v;
+        for (int y = 0; y < mh / 4; y += 2)
+            for (int x = mw * 3 / 4; x < mw; x += 2) v.push_back(cap.Px(x, y));
+        return v;
+    };
+    grab();
+    int clockBase = clockPixels();
+    g_app.StartCountdown(3);
+    Pump(200);
+    grab();
+    int digits = clockPixels();
+    std::vector<uint32_t> shotA = clockShot();
+    Check(g_app.CountdownOn() && digits > 200 && g_app.CountdownShown() == 3, "La cuenta atrás se ve en la captura",
+          "%d píxeles de cifra, %d s", digits, g_app.CountdownShown());
+    Pump(1100);
+    grab();
+    Check(clockShot() != shotA && g_app.CountdownShown() < 3, "Cambia cada segundo", "%d s", g_app.CountdownShown());
+    Check(ActiveTimers() == 1, "Mientras corre, un solo temporizador", "%d", ActiveTimers());
+    Pump(5000);  // lo que queda, el parpadeo final (2,4 s) y un margen
+    grab();
+    Check(!g_app.CountdownOn() && clockPixels() <= clockBase && ActiveTimers() == 0 && g_app.CanvasCount() == 0,
+          "Al terminar no queda ni la cuenta, ni temporizador, ni lienzo", "%d píxeles, %d temporizadores, %d lienzos, %s",
+          clockPixels(), ActiveTimers(), g_app.CanvasCount(), g_app.CountdownOn() ? "sigue" : "parada");
+    g_app.StartCountdown(60);
+    Pump(100);
+    bool clockStarted = g_app.CountdownOn();
+    g_app.EnterDraw(hmon);
+    PumpNow();
+    bool drawingNow = g_app.Drawing();
+    g_app.Key(VK_ESCAPE);
+    PumpNow();
+    Check(!g_app.CountdownOn() && g_app.Drawing(), "Esc para la cuenta atrás antes de salir del modo dibujo",
+          "empezó %d, dibujando %d -> %d", clockStarted, drawingNow, g_app.Drawing());
+    g_app.StartCountdown(60);
+    Pump(100);
+    cv = canvas();
+    Pt clockPt = {mw - 60.f, 60.f};
+    if (cv) g_app.PointerDown(cv, clockPt);
+    PumpNow();
+    if (cv && g_app.CountdownOn()) g_app.PointerUp(cv);
+    Check(!g_app.CountdownOn() && g_app.Scene().Strokes().empty(), "Un clic en la cuenta atrás la para (sin dibujar)",
+          "lienzo %d, cuenta %d", cv != nullptr, g_app.CountdownOn());
+    g_app.StopCountdown();
+    g_app.LeaveDraw();
+    Pump(100);
+
+    // 21. Notas privadas: no salen en la captura, solo reciben clics al escribir y se guardan solas.
+    wchar_t tmpDir[MAX_PATH];
+    GetTempPathW(MAX_PATH, tmpDir);
+    std::wstring testDir = std::wstring(tmpDir) + L"PizarraPrueba";
+    CreateDirectoryW(testDir.c_str(), nullptr);
+    std::wstring notesFile = testDir + L"\\notas.txt";
+    DeleteFileW(notesFile.c_str());
+    g_app.SetNotesPathForTest(notesFile);
+    HWND fgBefore = GetForegroundWindow();
+    g_app.ToggleNotes();
+    Pump(200);
+    Notes* notes = g_app.GetNotes();
+    Check(notes && notes->Visible() && notes->Editing(), "Ctrl+Alt+N abre las notas para escribir");
+    if (notes) {
+        RECT nr;
+        GetWindowRect(notes->Hwnd(), &nr);
+        int nw = nr.right - nr.left, nh = nr.bottom - nr.top;
+        RECT inZone = {mr.left + (LONG)cx - nw / 2, mr.top + (LONG)cy - nh / 2, mr.left + (LONG)cx + nw / 2, mr.top + (LONG)cy + nh / 2};
+        SetWindowPos(notes->Hwnd(), nullptr, inZone.left, inZone.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        SendMessageW(notes->EditHwnd(), EM_SETSEL, 0, -1);
+        SendMessageW(notes->EditHwnd(), EM_REPLACESEL, TRUE, (LPARAM)L"Guion: 1) saludo 2) demo \u00f1 \u20ac");
+        Pump(200);
+        grab();
+        RECT nm = toMon(inZone);
+        double notesExcl = notGray(nm);
+        BOOL na = SetWindowDisplayAffinity(notes->Hwnd(), WDA_NONE);
+        RedrawWindow(notes->Hwnd(), nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN | RDW_UPDATENOW);
+        Pump(100);
+        if (!na) Line("  WDA_NONE falló en las notas: %lu", GetLastError());
+        grab();
+        double notesCtrl = notGray(nm);
+        SetWindowDisplayAffinity(notes->Hwnd(), WDA_EXCLUDEFROMCAPTURE);
+        Check(notesExcl < 1, "Las notas privadas no aparecen en la captura", "%.1f %%", notesExcl);
+        Check(notesCtrl > 50, "Control: sin la exclusión, las notas sí aparecen", "%.1f %%", notesCtrl);
+        g_app.ToggleNotes();  // otra vez: a leer
+        Pump(150);
+        POINT mid = {(inZone.left + inZone.right) / 2, (inZone.top + inZone.bottom) / 2};
+        Check(!notes->Editing() && notes->Visible() && WindowFromPoint(mid) != notes->Hwnd(),
+              "Leyendo, los clics atraviesan las notas");
+        std::string saved;
+        ReadFileUtf8(notesFile, &saved);
+        Check(FromUtf8(saved) == L"Guion: 1) saludo 2) demo \u00f1 \u20ac", "Las notas se guardan al dejar de escribir");
+        Check(GetForegroundWindow() == fgBefore || !fgBefore, "Al dejar de escribir, el foco vuelve a donde estaba");
+        g_app.NotesClosed();
+        Pump(100);
+    }
+    Check(!g_app.NotesVisible() && ActiveTimers() == 0, "Cerrar las notas no deja temporizadores", "%d", ActiveTimers());
+
+    // 22. Vista del espectador: privada, reducida a 720p y sin verse a sí misma.
+    MoveMouse(center);
+    Pump(100);
+    // Mientras la prueba duplica el monitor, la vista no puede (una vez por monitor y proceso) y usa GDI.
+    g_app.ToggleViewer();
+    Pump(300);
+    Viewer* viewer = g_app.GetViewer();
+    Check(viewer && !viewer->UsesDuplication(), "Si no puede duplicar la pantalla, la vista usa GDI");
+    Check(viewer && viewer->Visible(), "Se abre la vista del espectador");
+    if (viewer) {
+        int vw = 0, vh = 0;
+        const uint32_t* vpx = viewer->Pixels(&vw, &vh);
+        Check((vh == 720 && std::abs(vw - (int)std::lround(mw * 720.0 / mh)) <= 1) || vw == 1280,
+              "La imagen es de 720p con la forma del monitor", "%dx%d", vw, vh);
+        RECT vr;
+        GetWindowRect(viewer->Hwnd(), &vr);
+        int ww = vr.right - vr.left, wh = vr.bottom - vr.top;
+        RECT place = {mr.left + (LONG)cx - ww / 2, mr.top + (LONG)cy - wh / 2, mr.left + (LONG)cx + ww / 2, mr.top + (LONG)cy + wh / 2};
+        SetWindowPos(viewer->Hwnd(), nullptr, place.left, place.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        Pump(400);
+        viewer->CaptureNow();
+        vpx = viewer->Pixels(&vw, &vh);
+        uint32_t mid = vpx ? vpx[(size_t)(vh / 2) * vw + vw / 2] : 0;
+        Check(vpx && Near(mid, kGray, 14), "No se ve a sí misma: en su sitio enseña el fondo", "%s", Hex(mid));
+        grab();
+        RECT vm = toMon(place);
+        double viewExcl = notGray(vm);
+        BOOL va = SetWindowDisplayAffinity(viewer->Hwnd(), WDA_NONE);
+        RedrawWindow(viewer->Hwnd(), nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW);
+        Pump(250);
+        if (!va) Line("  WDA_NONE falló en la vista: %lu", GetLastError());
+        grab();
+        double viewCtrl = notGray(vm);
+        SetWindowDisplayAffinity(viewer->Hwnd(), WDA_EXCLUDEFROMCAPTURE);
+        Check(viewExcl < 1, "La vista del espectador no aparece en la captura", "%.1f %%", viewExcl);
+        Check(viewCtrl > 5, "Control: sin la exclusión, la vista sí aparece", "%.1f %%", viewCtrl);
+        // Lo que se dibuja sale reducido en la vista.
+        g_app.AddStrokeForTest(surface, MakeStroke(core::Tool::Pen, Seg({cx - 500, cy - 300}, {cx - 300, cy - 300}), 14, 4));
+        Pump(250);
+        vpx = viewer->Pixels(&vw, &vh);
+        float vk = (float)vw / mw;
+        uint32_t vs = vpx[(size_t)std::lround((cy - 300) * vk) * vw + (size_t)std::lround((cx - 400) * vk)];
+        Check(Near(vs, 0xFFFFD60A, 50), "La vista enseña los trazos, reducidos", "%s", Hex(vs));
+        g_app.ClearAll();
+        // Con Desktop Duplication (lo normal): la prueba suelta la suya.
+        cap.Release();
+        bool dupOn = viewer->UseDuplication(true);
+        g_app.AddStrokeForTest(surface, MakeStroke(core::Tool::Pen, Seg({cx - 500, cy - 200}, {cx - 300, cy - 200}), 14, 4));
+        Pump(300);
+        vpx = viewer->Pixels(&vw, &vh);
+        uint32_t vd = vpx[(size_t)std::lround((cy - 200) * vk) * vw + (size_t)std::lround((cx - 400) * vk)];
+        uint32_t vg = vpx[(size_t)std::lround((cy + 250) * vk) * vw + (size_t)std::lround((cx - 400) * vk)];
+        Check(dupOn && Near(vd, 0xFFFFD60A, 50) && Near(vg, kGray, 8), "Con Desktop Duplication enseña lo mismo, reducido",
+              "trazo %s, fondo %s", Hex(vd), Hex(vg));
+        g_app.ClearAll();
+        // Coste: con la pantalla quieta, y con algo que cambia sin parar (lo peor).
+        Pump(300);
+        double cpuV0 = CpuMs();
+        int f0 = viewer->Frames(), p0 = viewer->Paints();
+        Pump(2000);
+        double cpuStill = CpuMs() - cpuV0;
+        Check(viewer->Frames() == f0 && viewer->Paints() == p0, "Con la pantalla quieta, la vista no reduce ni pinta",
+              "%d imágenes, %d pintados en 2 s", viewer->Frames() - f0, viewer->Paints() - p0);
+        HWND blink = MakeSecret({mr.left + 40, mr.top + 40, mr.left + 140, mr.top + 140});
+        cpuV0 = CpuMs();
+        double baseline = 0;
+        for (int i = 0; i < 20; ++i) {
+            double b0 = CpuMs();
+            ShowWindow(blink, i % 2 ? SW_SHOWNOACTIVATE : SW_HIDE);
+            baseline += CpuMs() - b0;
+            Pump(100);
+        }
+        double cpuBusy = CpuMs() - cpuV0 - baseline;
+        DestroyWindow(blink);
+        Line("  CPU de la vista: %.0f ms en 2 s con la pantalla quieta; %.0f ms en 2 s si cambia sin parar (%.1f %% de un núcleo)",
+             cpuStill, cpuBusy, cpuBusy / 20);
+        Check(cpuStill < 40, "Con la pantalla quieta, la vista casi no gasta", "%.0f ms en 2 s", cpuStill);
+        g_app.ToggleViewer();
+        Pump(100);
+        if (!cap.Init(hmon)) Line("No se puede volver a capturar el monitor");
+        viewer = nullptr;
+    }
+    Check(!g_app.ViewerVisible() && ActiveTimers() == 0, "Cerrar la vista quita su temporizador", "%d", ActiveTimers());
+
+    // 23. Sesiones: guardar, borrar todo y abrir devuelve los mismos píxeles; también la pizarra. PNG.
+    Pt ss0 = {cx - 250, cy + 150};
+    g_app.AddStrokeForTest(surface, MakeStroke(core::Tool::Arrow, Seg(ss0, ss0 + Pt{300, 0}), 10, 3, 0xFF3DDC5A));
+    core::Stroke txt;
+    txt.tool = core::Tool::Text;
+    txt.text = L"Sesi\u00f3n \"1\"";
+    txt.fontSize = 40;
+    txt.color = 0xFFFFFFFF;
+    txt.border = 3;
+    txt.pts = {{cx + 100, cy + 120}};
+    g_app.AddStrokeForTest(surface, txt);
+    g_app.EnterDraw(hmon);
+    g_app.ToggleBoard();
+    Pump(50);
+    drag(Seg({cx - 50, cy - 100}, {cx + 50, cy - 100}));
+    g_app.LeaveSpace();
+    g_app.LeaveDraw();
+    Pump(150);
+    grab();
+    std::vector<uint32_t> beforeSave;
+    for (int y = (int)cy + 80; y < (int)cy + 200; y += 2)
+        for (int x = (int)cx - 300; x < (int)cx + 400; x += 2) beforeSave.push_back(cap.Px(x, y));
+    std::wstring sessionFile = testDir + L"\\sesion.json";
+    bool savedOk = g_app.SaveSessionTo(sessionFile);
+    size_t boardBefore = g_app.BoardScene().Strokes().size();
+    g_app.ClearAll();
+    Pump(100);
+    int skippedN = -1;
+    bool openOk = g_app.OpenSessionFrom(sessionFile, &skippedN);
+    Pump(150);
+    grab();
+    std::vector<uint32_t> afterOpen;
+    for (int y = (int)cy + 80; y < (int)cy + 200; y += 2)
+        for (int x = (int)cx - 300; x < (int)cx + 400; x += 2) afterOpen.push_back(cap.Px(x, y));
+    long diff = 0;
+    for (size_t i = 0; i < beforeSave.size() && i < afterOpen.size(); ++i) diff += !Near(beforeSave[i], afterOpen[i], 3);
+    Check(savedOk && openOk && skippedN == 0, "Guardar y abrir una sesión");
+    Check(diff == 0 && g_app.Scene().Strokes().size() == 2, "Abrir devuelve los mismos píxeles", "%ld distintos", diff);
+    Check(g_app.BoardScene().Strokes().size() == boardBefore && boardBefore >= 1, "La sesión guarda también la pizarra",
+          "%zu trazos", g_app.BoardScene().Strokes().size());
+    g_app.Undo();  // abrir se deshace de una vez
+    Pump(50);
+    Check(g_app.Scene().Strokes().empty(), "Abrir una sesión se deshace de una vez");
+    std::string bad = "{\"formato\":\"pizarra-sesion\",\"version\":1,\"monitores\":[";
+    WriteFileUtf8(testDir + L"\\danada.json", bad);
+    Check(!g_app.OpenSessionFrom(testDir + L"\\danada.json") && g_app.Scene().Strokes().empty(),
+          "Un archivo dañado se rechaza sin tocar nada");
+    g_app.AddStrokeForTest(surface, MakeStroke(core::Tool::Pen, Seg({cx - 100, cy}, {cx + 100, cy}), 12, 4));
+    std::wstring pngFile = testDir + L"\\imagen.png";
+    bool pngOk = g_app.SavePngTo(pngFile);
+    std::string png;
+    ReadFileUtf8(pngFile, &png);
+    Check(pngOk && png.size() > 1000 && png.compare(1, 3, "PNG") == 0, "Guardar como PNG", "%zu KB", png.size() / 1024);
+    g_app.ClearAll();
+    DeleteFileW(sessionFile.c_str());
+    DeleteFileW((testDir + L"\\danada.json").c_str());
+    DeleteFileW(pngFile.c_str());
+    DeleteFileW(notesFile.c_str());
+    RemoveDirectoryW(testDir.c_str());
+    DestroyWindow(full);
+    MoveMouse(cursor0);
+    Pump(200);
+
+    // 24. Menú «Más»: privado, con las filas de la fase 3 que responden donde se dibujan.
+    {
+        HWND gray = MakeBackground(mr);
+        bar = g_app.GetBar();
+        bar->PlaceOnMonitor(hmon);
+        bar->Show(true);
+        Pump(100);
+        RECT bb4 = bar->Bounds();
+        RECT anchor = {bb4.right - 60, bb4.top, bb4.right - 20, bb4.bottom};
+        bar->menu.Open(anchor, bar->Scale());
+        Pump(200);
+        Menu& menu = bar->menu;
+        RECT mrc = menu.Bounds();
+        auto click = [&](Cmd c, UINT msg = WM_LBUTTONUP) {
+            POINT p = menu.ItemCenter(c);
+            ScreenToClient(menu.Hwnd(), &p);
+            SendMessageW(menu.Hwnd(), msg, 0, MAKELPARAM(p.x, p.y));
+            PumpNow();
+        };
+        grab();
+        RECT mm = toMon(mrc);
+        double menuExcl = notGray(mm);
+        SetWindowDisplayAffinity(menu.Hwnd(), WDA_NONE);
+        MoveMouse(menu.ItemCenter(Cmd::MenuZoom));  // el ratón de verdad encima: el pie explica la opción
+        Pump(200);
+        grab();
+        double menuCtrl = notGray(mm);
+        if (!reportPath.empty()) {  // imagen del menú para revisarlo a ojo
+            int w = mm.right - mm.left, h = mm.bottom - mm.top;
+            std::vector<uint32_t> shot((size_t)w * h);
+            for (int y = 0; y < h; ++y)
+                for (int x = 0; x < w; ++x) shot[(size_t)y * w + x] = cap.Px(mm.left + x, mm.top + y) | 0xFF000000;
+            std::vector<uint8_t> png;
+            std::wstring dir = reportPath.substr(0, reportPath.find_last_of(L"\\/") + 1);
+            if (EncodePng(shot.data(), w, h, &png))
+                WriteFileUtf8(dir + L"menu_mas.png", std::string(png.begin(), png.end()));
+        }
+        SetWindowDisplayAffinity(menu.Hwnd(), WDA_EXCLUDEFROMCAPTURE);
+        Check(menu.Visible() && menuExcl < 1, "El menú «Más» no aparece en la captura", "%.1f %%", menuExcl);
+        Check(menuCtrl > 50, "Control: sin la exclusión, el menú sí aparece", "%.1f %%", menuCtrl);
+        click(Cmd::MenuBoardLight);
+        bool light = g_app.GetBoardStyle() == BoardStyle::Light && menu.Visible();
+        click(Cmd::MenuBoardGrid);
+        bool grid = g_app.BoardGrid() && menu.Visible();
+        click(Cmd::MenuBoardGrid);
+        click(Cmd::MenuBoardDark);
+        Check(light && grid && g_app.GetBoardStyle() == BoardStyle::Dark && !g_app.BoardGrid(),
+              "«Más»: fondo y cuadrícula de la pizarra se eligen sin cerrar el menú");
+        click(Cmd::MenuClock3);
+        Pump(50);
+        Check(g_app.CountdownOn() && !menu.Visible(), "«Más»: un botón de la cuenta atrás la empieza y cierra el menú");
+        bar->menu.Open(anchor, bar->Scale());
+        Pump(100);
+        POINT stopAt = menu.ItemCenter(Cmd::MenuClockStop);
+        Check(stopAt.x != mrc.left || stopAt.y != mrc.top, "Con la cuenta en marcha, «Más» ofrece «Parar»");
+        click(Cmd::MenuClockStop);
+        Pump(50);
+        Check(!g_app.CountdownOn(), "«Parar» la detiene");
+        bar->menu.Open(anchor, bar->Scale());
+        Pump(100);
+        click(Cmd::MenuBoard);
+        Pump(200);
+        Check(g_app.OnBoard() && !menu.Visible(), "«Más»: «Pizarra» la abre");
+        g_app.LeaveSpace();
+        g_app.LeaveDraw();
+        MoveMouse(cursor0);
+        DestroyWindow(gray);
+        Pump(300);
+    }
 
     // 10. Reposo: nada se pinta, ningún temporizador, CPU casi nula.
     DestroyWindow(back);

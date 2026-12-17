@@ -1,7 +1,8 @@
 ﻿# Prueba con entrada sintética sobre la app real: atajo, trazo con el ratón, Esc, foco, dibujo momentáneo,
-# menú radial, Mayús, forma inteligente, texto, borrador, foco en modo ratón y copiar.
+# menú radial, Mayús, forma inteligente, texto, borrador, foco en modo ratón y copiar; de la fase 3, zoom con la
+# rueda, congelar, páginas de la pizarra y escribir en las notas.
 # Espera a que el usuario no toque el equipo y aborta si el lienzo no está bajo el cursor antes de pulsar.
-# Guarda y repone los ajustes y el texto del portapapeles del usuario.
+# Guarda y repone los ajustes, las notas y el texto del portapapeles del usuario.
 param([string]$Exe = "$PSScriptRoot\..\build\Pizarra.exe", [int]$Reposo = 10, [string]$Captura = "")
 
 Add-Type -ReferencedAssemblies System.Drawing, System.Windows.Forms @"
@@ -36,6 +37,10 @@ public static class W {
   [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
   [DllImport("user32.dll")] public static extern void mouse_event(uint flags, int dx, int dy, uint data, UIntPtr extra);
   [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int vk);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string cls, string title);
+  [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+  public static void Wheel(int d) { mouse_event(0x0800, 0, 0, (uint)d, UIntPtr.Zero); }
   [DllImport("user32.dll")] public static extern bool GetLastInputInfo(ref LASTINPUTINFO i);
   [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X, Y; }
   [StructLayout(LayoutKind.Sequential)] public struct LASTINPUTINFO { public uint cbSize, dwTime; }
@@ -86,6 +91,8 @@ while ([W]::IdleMs() -lt $Reposo * 1000) { if (((Get-Date) - $t0).TotalMinutes -
 
 $ajustes = "$env:APPDATA\Pizarra\ajustes.txt"; $copiaAjustes = "$env:TEMP\pizarra_ajustes_prueba.txt"
 if (Test-Path $ajustes) { Copy-Item $ajustes $copiaAjustes -Force }
+$notas = "$env:APPDATA\Pizarra\notas.txt"; $copiaNotas = "$env:TEMP\pizarra_notas_prueba.txt"; $habiaNotas = Test-Path $notas
+if ($habiaNotas) { Copy-Item $notas $copiaNotas -Force }
 $textoUsuario = Get-Clipboard -Raw -ErrorAction SilentlyContinue
 $fondo = $null
 $fg = [W]::GetForegroundWindow()
@@ -235,11 +242,104 @@ try {
   Pulsa 0x11, 0x12, 0x42
   Pulsa 0x1B
   Memoria "copiar"
+  # 12. Zoom congelado: Ctrl+Alt+Z amplía lo que hay (también un trazo), la rueda amplía más y Esc lo suelta.
+  $fondo = [Fondo]::Abre(0, 0, [W]::GetSystemMetrics(0), [W]::GetSystemMetrics(1))
+  Start-Sleep -Milliseconds 500
+  [W]::SetCursorPos($cx, $cy) | Out-Null
+  Pulsa 0x11, 0x12, 0x44
+  Start-Sleep -Milliseconds 400
+  $pts = @(); for ($i = 0; $i -le 10; $i++) { $pts += ,@(($cx - 50 + $i * 10), ($cy - 60)) }
+  Arrastra $pts
+  Pulsa 0x1B
+  Start-Sleep -Milliseconds 300
+  $caja = { [W]::Yellow($cx - 260, $cy - 220, $cx + 260, $cy + 60) }
+  $z1 = & $caja
+  [W]::SetCursorPos($cx, $cy) | Out-Null
+  Pulsa 0x11, 0x12, 0x5A
+  Start-Sleep -Milliseconds 500
+  $z2 = & $caja
+  Comprueba ($z2 -gt $z1 * 3) "Ctrl+Alt+Z: el trazo se ve ampliado alrededor del cursor ($z1 -> $z2 píxeles)"
+  Comprueba ([W]::ClassAt($cx, $cy) -eq "PizarraLienzo") "En el zoom se puede dibujar (el lienzo recibe el ratón)"
+  [W]::Wheel(120); Start-Sleep -Milliseconds 300
+  $z3 = [W]::Yellow($cx - 400, $cy - 400, $cx + 400, $cy + 100)
+  [W]::Wheel(-120); Start-Sleep -Milliseconds 300
+  $z4 = [W]::Yellow($cx - 400, $cy - 400, $cx + 400, $cy + 100)
+  Comprueba ($z3 -gt $z4 * 1.3) "La rueda amplía y desamplía ($z4 -> $z3 píxeles)"
+  [W]::Key(0x11, $false); [W]::Wheel(120); [W]::Key(0x11, $true); Start-Sleep -Milliseconds 300
+  $z5 = [W]::Yellow($cx - 400, $cy - 400, $cx + 400, $cy + 100)
+  Comprueba ([Math]::Abs($z5 - $z4) -lt $z4 * 0.15) "Ctrl+rueda en el zoom no cambia la ampliación ($z4 -> $z5)"
+  [W]::Key(0x11, $false); [W]::Wheel(-120); [W]::Key(0x11, $true)
+  $pts = @(); for ($i = 0; $i -le 20; $i++) { $pts += ,@(($cx - 100 + $i * 10), ($cy + 150)) }
+  Arrastra $pts
+  $zd = [W]::Yellow($cx - 120, $cy + 130, $cx + 120, $cy + 170)
+  Memoria "abrir el zoom"
+  Pulsa 0x1B
+  Start-Sleep -Milliseconds 500
+  Comprueba ($zd -gt 500 -and [W]::Yellow($cx - 120, $cy + 130, $cx + 120, $cy + 170) -lt 30 -and [Math]::Abs((& $caja) - $z1) -lt $z1 * 0.2) "Esc sale del zoom: lo dibujado en él se va y el trazo vuelve a su tamaño"
+  Comprueba ([W]::ClassAt($cx, $cy) -ne "PizarraLienzo") "Salir del zoom abierto desde el ratón vuelve al ratón"
+  Memoria "salir del zoom"
+  # 13. Congelar con P: lo de debajo puede cambiar sin que se vea.
+  Pulsa 0x11, 0x12, 0x44
+  Start-Sleep -Milliseconds 300
+  Pulsa 0x50
+  Start-Sleep -Milliseconds 300
+  $fondo.Cierra(); $fondo = $null
+  Start-Sleep -Milliseconds 400
+  Comprueba ([W]::Lum($cx + 300, $cy + 250) -ge 190 -and [W]::Lum($cx + 300, $cy + 250) -le 210) ("Con la pantalla congelada se sigue viendo el fondo gris aunque ya no esté (luz {0})" -f [W]::Lum($cx + 300, $cy + 250))
+  Pulsa 0x50
+  Start-Sleep -Milliseconds 300
+  Pulsa 0x11, 0x12, 0x42
+  Pulsa 0x1B
+  Start-Sleep -Milliseconds 300
+  # 14. Pizarra: Ctrl+Alt+K, dibujar, AvPág a una página nueva, RePág de vuelta, Esc.
+  [W]::SetCursorPos($cx, $cy) | Out-Null
+  Pulsa 0x11, 0x12, 0x4B
+  Start-Sleep -Milliseconds 400
+  $lp = [W]::Lum($cx + 300, $cy + 250)
+  Comprueba ($lp -lt 60 -and [W]::ClassAt($cx, $cy) -eq "PizarraLienzo") "Ctrl+Alt+K abre la pizarra oscura para dibujar (luz $lp)"
+  $pts = @(); for ($i = 0; $i -le 30; $i++) { $pts += ,@(($cx - 150 + $i * 10), $cy) }
+  Arrastra $pts
+  $caja2 = { [W]::Yellow($cx - 170, $cy - 20, $cx + 170, $cy + 20) }
+  $p1 = & $caja2
+  Pulsa 0x22  # AvPág
+  Start-Sleep -Milliseconds 300
+  $p2 = & $caja2
+  Pulsa 0x21  # RePág
+  Start-Sleep -Milliseconds 300
+  $p3 = & $caja2
+  Comprueba ($p1 -gt 1000 -and $p2 -lt 30 -and $p3 -gt 1000) "AvPág pasa a una página en blanco y RePág vuelve ($p1, $p2, $p3)"
+  Pulsa 0x1B
+  Start-Sleep -Milliseconds 400
+  Comprueba ((& $caja2) -lt 30 -and [W]::ClassAt($cx, $cy) -ne "PizarraLienzo") "Esc cierra la pizarra y vuelve al ratón"
+  Memoria "la pizarra"
+  # 15. Notas privadas: Ctrl+Alt+N, escribir, Ctrl+Alt+N para leer (el foco vuelve) y se guardan.
+  $fgAntes = [W]::GetForegroundWindow()
+  Pulsa 0x11, 0x12, 0x4E
+  Start-Sleep -Milliseconds 500
+  $hn = [W]::FindWindow("PizarraNotas", [NullString]::Value)  # $null llegaría como "" (sin título)
+  Comprueba ($hn -ne [IntPtr]::Zero -and [W]::GetAncestor([W]::GetForegroundWindow(), 2) -eq $hn) "Ctrl+Alt+N abre las notas con el teclado"
+  if ($hn -ne [IntPtr]::Zero -and [W]::GetAncestor([W]::GetForegroundWindow(), 2) -eq $hn) {
+    Pulsa 0x11, 0x41  # Ctrl+A: lo que hubiera se sustituye (las del usuario se reponen al final)
+    foreach ($k in 0x50, 0x52, 0x55, 0x45, 0x42, 0x41) { Pulsa $k }
+    Pulsa 0x11, 0x12, 0x4E
+    Start-Sleep -Milliseconds 400
+    Comprueba ([W]::GetForegroundWindow() -eq $fgAntes) "Al dejar de escribir, el foco vuelve a donde estaba"
+    $leido = if (Test-Path $notas) { (Get-Content $notas -Raw -Encoding UTF8) } else { "" }
+    Comprueba ($leido -ceq "prueba") "Las notas se guardan ($leido)"
+    [W]::PostMessage($hn, 0x10, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null  # WM_CLOSE, como la X
+    Start-Sleep -Milliseconds 300
+    Comprueba (-not [W]::IsWindowVisible($hn)) "Cerrar las notas"
+  }
+  Memoria "las notas"
   Start-Sleep -Seconds 2
+  $app.Refresh(); "  memoria en reposo con la copia aún en el portapapeles: {0:N1} MB" -f ($app.PrivateMemorySize64 / 1MB)
+  # Al copiar otra cosa, Windows avisa y la app suelta la copia (el portapapeles del usuario se repone al final).
+  [System.Windows.Forms.Clipboard]::SetText("prueba de Pizarra")
+  Start-Sleep -Seconds 1
   $app.Refresh(); $mb = $app.PrivateMemorySize64 / 1MB; $cpu0 = $app.TotalProcessorTime.TotalMilliseconds
   Start-Sleep -Seconds 3
   $app.Refresh(); $cpu = $app.TotalProcessorTime.TotalMilliseconds - $cpu0
-  Comprueba ($mb -lt 60) ("Memoria privada en reposo tras usarla (con foco y copiar): {0:N1} MB" -f $mb)
+  Comprueba ($mb -lt 60) ("Memoria privada en reposo tras usarla (foco, copiar, zoom, congelar, pizarra y notas), con el portapapeles ya en otra cosa: {0:N1} MB" -f $mb)
   Comprueba ($cpu -lt 30) ("CPU en reposo: {0:N0} ms en 3 s" -f $cpu)
 } catch { $mal++; "[ABORTADO] $_" }
 finally {
@@ -249,6 +349,7 @@ finally {
   if ($app -and !$app.HasExited) { Stop-Process -Id $app.Id }
   Start-Sleep -Milliseconds 300
   if (Test-Path $copiaAjustes) { Copy-Item $copiaAjustes $ajustes -Force; Remove-Item $copiaAjustes }
+  if ($habiaNotas) { Copy-Item $copiaNotas $notas -Force; Remove-Item $copiaNotas } elseif (Test-Path $notas) { Remove-Item $notas }
   if ($textoUsuario) { Set-Clipboard -Value $textoUsuario } else { [System.Windows.Forms.Clipboard]::Clear() }
 }
 "$ok correctas, $mal fallos"

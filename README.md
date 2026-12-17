@@ -26,13 +26,13 @@ winget upgrade Mateoaf.Pizarra
 
 ### El aviso de Windows al abrirlo
 
-Las versiones de las *releases* van firmadas con un certificado de SignPath Foundation (ver la [política de firma](CODE_SIGNING.md)). Para verlo: clic derecho en `Pizarra.exe` → Propiedades → Firmas digitales.
-
-Aun así, mientras el certificado gana reputación, Windows SmartScreen puede decir la primera vez «Windows protegió su PC». Para abrirlo:
-1. Pulsa **Más información**. Debe salir «Editor: SignPath Foundation».
+La versión 1.0.0 todavía no lleva firma digital, así que la primera vez Windows SmartScreen puede decir «Windows protegió su PC». Para abrirlo:
+1. Pulsa **Más información**.
 2. Pulsa **Ejecutar de todas formas**.
 
 Solo pasa la primera vez.
+
+Más adelante, las versiones se firmarán con un certificado gratuito de SignPath Foundation para proyectos de código abierto (ver la [política de firma](CODE_SIGNING.md)).
 
 Para comprobar que el archivo es el original, compara su huella con la de `Pizarra.exe.sha256`, que va al lado:
 
